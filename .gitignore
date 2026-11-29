@@ -1,5 +1,3 @@
-# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
-
 # dependencies
 node_modules/
 
@@ -30,8 +28,11 @@ yarn-error.*
 .DS_Store
 *.pem
 
-# local env files
+# env files and keys
+.env
 .env*.local
+subabase.ts
+**/subabase.ts
 
 # typescript
 *.tsbuildinfo
