@@ -63,28 +63,54 @@ export function classificarCategoriaProduto(item: ProdutoBanco): CategoriaAgro {
   if (cat.includes('animais vivos') || cat.includes('vivo')) return 'Animais Vivos';
   if (cat.includes('derivados animais') || cat.includes('animal')) return 'Derivados Animais';
 
-  const txt = normalizar(`${item.titulo} ${item.nome} ${item.descricao}`);
-  if (/(leite|queijo|nata|manteiga|requeijao|mel|ovo|carne|toucinho|linguica|banha|iogurte|coalhada)/.test(txt)) {
-    return 'Derivados Animais';
-  }
-  if (/(gado|boi|vaca|bezerro|garrote|novilha|bode|cabra|caprino|ovelha|carneiro|ovino|porco|suino|leitao|galinha|frango|galo|pato|peru|cavalo|egua|jumento|mula|abelha|enxame)/.test(txt)) {
-    return 'Animais Vivos';
-  }
-  if (/(caju|manga|banana|goiaba|acerola|mamao|melancia|melao|laranja|limao|maracuja|pinha|graviola|umbu|siriguela|uva|abacaxi|coco|alface|coentro|cebolinha|tomate|cebola|pimentao|cenoura|beterraba|repolho|couve|abobora|jerimum|macaxeira|mandioca|inhame|batata|quiabo|maxixe|pepino|verdura|hortalica|fruta)/.test(txt)) {
-    return 'Frutas e Hortaliças';
-  }
+  const tituloNorm = normalizar(`${item.titulo || ''} ${item.nome || ''}`);
+  const txt = normalizar(`${item.titulo || ''} ${item.nome || ''} ${item.descricao || ''}`);
+
+  const rxAnimaisVivos =
+    /\b(gados?|bois?|vacas?|bezerros?|garrotes?|novilhas?|bodes?|cabras?|caprinos?|ovelhas?|carneiros?|ovinos?|porcos?|suinos?|leitoes|leitao|galinhas?|frangos?|galos?|patos?|perus?|cavalos?|eguas?|jumentos?|mulas?|abelhas?|enxames?)\b/;
+  const rxDerivadosAnimais =
+    /\b(leite|queijos?|nata|manteiga|requeijao|mel|ovos?|carnes?|toucinho|linguicas?|banha|iogurte|coalhada)\b/;
+  const rxDerivadosVegetais =
+    /\b(feijao|feijoes|fava|favas|milho|arroz|cafe|farinha|goma|tapioca|polvilho|fuba|rapadura|acucar|oleo|azeite|castanhas?|amendoim|mandioca|macaxeira|aipim|inhame|batata|batatas|germinado|sementes?|graos?|saca|sacas)\b/;
+  const rxFrutasHortalicas =
+    /\b(caju|cajus|manga|mangas|banana|bananas|goiaba|goiabas|acerola|mamao|melancia|melao|laranja|laranjas|limao|limoes|maracuja|pinha|graviola|umbu|siriguela|uva|uvas|abacaxi|coco|cocos|alface|coentro|cebolinha|tomate|tomates|cebola|cebolas|pimentao|cenoura|cenouras|beterraba|repolho|couve|abobora|jerimum|quiabo|maxixe|pepino|verduras?|hortalicas?|frutas?)\b/;
+
+  // 1. Prioriza o que está no título do anúncio (evita que "galinha criada no milho" caia em milho)
+  if (rxAnimaisVivos.test(tituloNorm)) return 'Animais Vivos';
+  if (rxDerivadosAnimais.test(tituloNorm)) return 'Derivados Animais';
+  if (rxDerivadosVegetais.test(tituloNorm)) return 'Derivados Vegetais';
+  if (rxFrutasHortalicas.test(tituloNorm)) return 'Frutas e Hortaliças';
+
+  // 2. Caso o título seja genérico, verifica título + descrição
+  if (rxAnimaisVivos.test(txt)) return 'Animais Vivos';
+  if (rxDerivadosAnimais.test(txt)) return 'Derivados Animais';
+  if (rxDerivadosVegetais.test(txt)) return 'Derivados Vegetais';
+  if (rxFrutasHortalicas.test(txt)) return 'Frutas e Hortaliças';
+
   return 'Derivados Vegetais';
 }
 
 export function escolherIconeProduto(titulo?: string, categoria?: CategoriaAgro): string {
   const t = normalizar(titulo);
   const mapa: [RegExp, string][] = [
-    [/leite/, '🥛'], [/queijo|manteiga|nata/, '🧀'], [/mel/, '🍯'], [/ovo/, '🥚'],
-    [/milho|pamonha|fuba/, '🌽'], [/feijao|fava/, '🫘'], [/farinha|goma|tapioca/, '🌾'],
-    [/caju|manga|fruta/, '🥭'], [/banana/, '🍌'], [/tomate|alface|coentro/, '🥬'],
-    [/gado|boi|vaca/, '🐂'], [/bode|cabra|ovelha/, '🐐'], [/porco|suino/, '🐖'],
-    [/galinha|frango/, '🐓'],
+    [/\bleite\b/, '🥛'],
+    [/\b(queijos?|manteiga|nata|requeijao)\b/, '🧀'],
+    [/\bmel\b/, '🍯'],
+    [/\bovos?\b/, '🥚'],
+    [/\b(milho|pamonha|fuba)\b/, '🌽'],
+    [/\b(feijao|feijoes|fava|favas)\b/, '🫘'],
+    [/\b(mandioca|macaxeira|aipim|inhame|batatas?)\b/, '🥔'],
+    [/\b(farinha|goma|tapioca|arroz)\b/, '🌾'],
+    [/\b(melancia|melao)\b/, '🍉'],
+    [/\b(cajus?|mangas?|frutas?)\b/, '🥭'],
+    [/\bbananas?\b/, '🍌'],
+    [/\b(tomates?|alface|coentro|verduras?|hortalicas?)\b/, '🥬'],
+    [/\b(gados?|bois?|vacas?|bezerros?)\b/, '🐂'],
+    [/\b(bodes?|cabras?|ovelhas?|carneiros?)\b/, '🐐'],
+    [/\b(porcos?|suinos?|leitao|leitoes)\b/, '🐖'],
+    [/\b(galinhas?|frangos?|galos?)\b/, '🐓'],
   ];
+
   const achado = mapa.find(([rx]) => rx.test(t));
   if (achado) return achado[1];
   if (categoria === 'Frutas e Hortaliças') return '🥬';
@@ -100,7 +126,11 @@ export const formatarDataBR = (iso?: string) => {
   if (!iso) return '';
   try {
     return new Date(iso).toLocaleDateString('pt-BR', {
-      day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
     });
   } catch {
     return '';

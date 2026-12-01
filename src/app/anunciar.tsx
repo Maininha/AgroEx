@@ -1,11 +1,6 @@
-import {
-  AudioModule,
-  RecordingPresets,
-  useAudioRecorder,
-} from 'expo-audio';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
-import React, { useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -24,28 +19,28 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { sincronizarBancos } from '../database/sync';
 import {
-  ExpoSpeechRecognitionModule,
-  useSpeechRecognitionEvent,
-} from '../services/speechSafe';
-
+  CATEGORIAS_LISTA,
+  CategoriaAgro,
+  classificarCategoriaProduto,
+} from '../services/agroUtils';
 import { supabase } from '../services/supabase';
+import { useVozTranscricao } from '../services/useVozTranscricao';
 import Editar from './editar';
-
-// Configure a chave no ambiente do projeto (.env).
-const TRANSCRIPTION_API_KEY =
-  process.env.EXPO_PUBLIC_GROQ_API_KEY || '';
-
-const TRANSCRIPTION_ENDPOINT =
-  'https://api.groq.com/openai/v1/audio/transcriptions';
-
-const TRANSCRIPTION_MODEL = 'whisper-large-v3';
 
 interface AnunciarProps {
   onFechar?: () => void;
   onConfirmar?: (dadosAnuncio?: any) => void;
 }
 
-// Extrai apenas o número puro de strings como "40 Litros", "2,5 kg" ou "50"
+function normalizarNomeProduto(nome: string): string {
+  return nome
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ');
+}
+
 function extrairNumeroQuantidade(valor: unknown): number {
   if (typeof valor === 'number') return isNaN(valor) ? 1 : valor;
   const limpo = String(valor ?? '')
@@ -67,7 +62,6 @@ function interpretarAnuncioFalado(frase: string) {
   );
 
   if (matchQtd) {
-    // Guarda APENAS o número (com ponto decimal), pois a unidade já vai separada
     quantidade = matchQtd[1].replace(',', '.');
     const u = matchQtd[2];
 
@@ -98,6 +92,15 @@ function interpretarAnuncioFalado(frase: string) {
   if (matchProduto?.[1]) {
     const limpo = matchProduto[1].trim();
     titulo = limpo.charAt(0).toUpperCase() + limpo.slice(1);
+  } else {
+    // Caso fale direto o produto (ex: "Leite de gado 20 litros por 10 reais")
+    const antesNumeros = texto
+      .split(/\s+(?:\d|por\s+r\$|por\s+\d|em\s+|no\s+|na\s+)/i)[0]
+      .replace(/[^\wÀ-ÿ\s]/g, '')
+      .trim();
+    if (antesNumeros.length >= 2) {
+      titulo = antesNumeros.charAt(0).toUpperCase() + antesNumeros.slice(1);
+    }
   }
 
   let local = '';
@@ -125,13 +128,13 @@ export default function Anunciar({
 }: AnunciarProps) {
   const [modo, setModo] = useState<'voz' | 'escrita'>('voz');
 
-  const [gravando, setGravando] = useState(false);
-  const [transcrevendo, setTranscrevendo] = useState(false);
   const [revisando, setRevisando] = useState(false);
   const [publicando, setPublicando] = useState(false);
 
   const [transcricao, setTranscricao] = useState('');
   const [titulo, setTitulo] = useState('');
+  const [categoria, setCategoria] = useState<CategoriaAgro>('Derivados Vegetais');
+  const [categoriaManual, setCategoriaManual] = useState(false);
   const [preco, setPreco] = useState('');
   const [unidade, setUnidade] = useState('Por Kg');
   const [quantidade, setQuantidade] = useState('');
@@ -140,12 +143,6 @@ export default function Anunciar({
 
   const [imagemUri, setImagemUri] = useState<string | null>(null);
   const [enviandoFoto, setEnviandoFoto] = useState(false);
-
-  const recognitionWebRef = useRef<any>(null);
-
-  const audioRecorder = useAudioRecorder(
-    RecordingPresets.HIGH_QUALITY
-  );
 
   const exibirAlerta = (
     tituloMsg: string,
@@ -158,14 +155,25 @@ export default function Anunciar({
     }
   };
 
-  // ==========================================
-  // TRANSCRIÇÃO DE VOZ
-  // ==========================================
+  const aoMudarTitulo = (texto: string) => {
+    setTitulo(texto);
+    if (!categoriaManual && texto.trim().length >= 3) {
+      setCategoria(classificarCategoriaProduto({ id: '', titulo: texto }));
+    }
+  };
+
+  const selecionarCategoriaManual = (cat: CategoriaAgro) => {
+    setCategoria(cat);
+    setCategoriaManual(true);
+  };
 
   const aplicarTranscricao = (textoFalado: string) => {
-    setTranscricao(textoFalado);
+    const limpo = textoFalado.trim();
+    if (!limpo) return;
 
-    const extraido = interpretarAnuncioFalado(textoFalado);
+    setTranscricao(limpo);
+
+    const extraido = interpretarAnuncioFalado(limpo);
 
     if (extraido.titulo) setTitulo(extraido.titulo);
     if (extraido.preco) setPreco(extraido.preco);
@@ -173,256 +181,32 @@ export default function Anunciar({
     if (extraido.quantidade) setQuantidade(extraido.quantidade);
     if (extraido.local) setLocalRetirada(extraido.local);
 
-    setDescricao(textoFalado);
-  };
-
-  useSpeechRecognitionEvent('result', (event: any) => {
-    if (Platform.OS === 'web') return;
-
-    const texto = event.results[0]?.transcript || '';
-
-    if (texto) aplicarTranscricao(texto);
-  });
-
-  useSpeechRecognitionEvent('end', () => {
-    if (Platform.OS !== 'web') setGravando(false);
-  });
-
-  useSpeechRecognitionEvent('error', () => {
-    if (Platform.OS !== 'web') setGravando(false);
-  });
-
-  const transcreverAudioExpoGo = async (uri: string) => {
-    if (!TRANSCRIPTION_API_KEY) {
-      exibirAlerta(
-        'Chave necessária',
-        'Configure EXPO_PUBLIC_GROQ_API_KEY no arquivo .env para utilizar a transcrição.'
-      );
-      return;
-    }
-
-    setTranscrevendo(true);
-
-    try {
-      const fileUri = uri.startsWith('file://')
-        ? uri
-        : `file://${uri}`;
-
-      const formData = new FormData();
-
-      formData.append('file', {
-        uri: fileUri,
-        name: 'anuncio.m4a',
-        type: 'audio/m4a',
-      } as any);
-
-      formData.append('model', TRANSCRIPTION_MODEL);
-      formData.append('language', 'pt');
-
-      const data: any = await new Promise((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-
-        xhr.open('POST', TRANSCRIPTION_ENDPOINT);
-
-        xhr.setRequestHeader(
-          'Authorization',
-          `Bearer ${TRANSCRIPTION_API_KEY}`
-        );
-
-        xhr.onload = () => {
-          try {
-            const json = JSON.parse(xhr.responseText);
-
-            if (xhr.status >= 200 && xhr.status < 300) {
-              resolve(json);
-            } else {
-              reject(
-                new Error(
-                  json?.error?.message || 'Falha na transcrição.'
-                )
-              );
-            }
-          } catch {
-            reject(new Error('Resposta inválida do servidor.'));
-          }
-        };
-
-        xhr.onerror = () => {
-          reject(new Error('Falha de rede ao enviar áudio.'));
-        };
-
-        xhr.send(formData);
-      });
-
-      if (data?.text) {
-        aplicarTranscricao(data.text.trim());
-      } else {
-        exibirAlerta(
-          'Áudio vazio',
-          'Fale mais perto do microfone.'
-        );
-      }
-    } catch (err: any) {
-      exibirAlerta(
-        'Erro na transcrição',
-        err?.message || 'Tente novamente.'
-      );
-    } finally {
-      setTranscrevendo(false);
-    }
-  };
-
-  const alternarGravacao = async () => {
-    if (transcrevendo) return;
-
-    if (gravando) {
-      if (Platform.OS === 'web' && recognitionWebRef.current) {
-        try {
-          recognitionWebRef.current.stop();
-        } catch {}
-
-        setGravando(false);
-        return;
-      }
-
-      if (
-        ExpoSpeechRecognitionModule.isUnavailable &&
-        Platform.OS !== 'web'
-      ) {
-        setGravando(false);
-
-        try {
-          await audioRecorder.stop();
-
-          if (audioRecorder.uri) {
-            await transcreverAudioExpoGo(audioRecorder.uri);
-          }
-        } catch {
-          exibirAlerta(
-            'Erro',
-            'Não foi possível finalizar a gravação.'
-          );
-        }
-
-        return;
-      }
-
-      try {
-        ExpoSpeechRecognitionModule.stop();
-      } catch {}
-
-      setGravando(false);
-      return;
-    }
-
-    if (Platform.OS === 'web') {
-      const SpeechRecognition =
-        (window as any).SpeechRecognition ||
-        (window as any).webkitSpeechRecognition;
-
-      if (!SpeechRecognition) {
-        exibirAlerta(
-          'Navegador não suportado',
-          'Use Chrome ou Edge, ou utilize Por Escrita.'
-        );
-        return;
-      }
-
-      const recognition = new SpeechRecognition();
-
-      recognition.lang = 'pt-BR';
-      recognition.continuous = true;
-      recognition.interimResults = true;
-
-      recognitionWebRef.current = recognition;
-
-      recognition.onresult = (event: any) => {
-        let frase = '';
-
-        for (let i = 0; i < event.results.length; i++) {
-          frase += event.results[i][0].transcript + ' ';
-        }
-
-        if (frase.trim()) {
-          aplicarTranscricao(frase.trim());
-        }
-      };
-
-      recognition.onerror = () => setGravando(false);
-      recognition.onend = () => setGravando(false);
-
-      setGravando(true);
-      recognition.start();
-
-      return;
-    }
-
-    if (ExpoSpeechRecognitionModule.isUnavailable) {
-      try {
-        const perm =
-          await AudioModule.requestRecordingPermissionsAsync();
-
-        if (!perm.granted) {
-          exibirAlerta(
-            'Permissão necessária',
-            'Libere o acesso ao microfone.'
-          );
-          return;
-        }
-
-        await audioRecorder.prepareToRecordAsync();
-        audioRecorder.record();
-
-        setGravando(true);
-      } catch (err: any) {
-        setGravando(false);
-
-        exibirAlerta(
-          'Erro ao gravar',
-          err?.message || 'Erro no microfone.'
-        );
-      }
-
-      return;
-    }
-
-    try {
-      const perm =
-        await ExpoSpeechRecognitionModule.requestPermissionsAsync();
-
-      if (!perm.granted) {
-        exibirAlerta(
-          'Permissão necessária',
-          'Libere o microfone.'
-        );
-        return;
-      }
-
-      setGravando(true);
-
-      ExpoSpeechRecognitionModule.start({
-        lang: 'pt-BR',
-        interimResults: true,
-        continuous: true,
-      });
-    } catch (err: any) {
-      setGravando(false);
-
-      exibirAlerta(
-        'Erro ao iniciar voz',
-        err?.message || 'Tente novamente.'
+    if (!categoriaManual) {
+      setCategoria(
+        classificarCategoriaProduto({
+          id: '',
+          titulo: extraido.titulo || limpo,
+          descricao: limpo,
+        })
       );
     }
+
+    setDescricao(limpo);
   };
 
-  // ==========================================
-  // SELEÇÃO DE FOTO: CÂMERA E GALERIA
-  // ==========================================
+  const { gravando, transcrevendo, alternarGravacao } = useVozTranscricao(
+    (textoFalado) => {
+      aplicarTranscricao(textoFalado);
+    },
+    exibirAlerta
+  );
+
+  const bloqueado = publicando || enviandoFoto || transcrevendo;
 
   const selecionarFoto = async (
     origem: 'camera' | 'galeria'
   ) => {
-    if (enviandoFoto || publicando) return;
+    if (bloqueado) return;
 
     try {
       let resultado: ImagePicker.ImagePickerResult;
@@ -435,7 +219,7 @@ export default function Anunciar({
           if (!permissao.granted) {
             exibirAlerta(
               'Permissão necessária',
-              'Autorize o acesso à câmera nas configurações do celular.'
+              'Autorize o acesso à câmara nas definições do dispositivo.'
             );
             return;
           }
@@ -486,14 +270,10 @@ export default function Anunciar({
       exibirAlerta(
         'Erro ao selecionar imagem',
         erro?.message ||
-          'Não foi possível abrir a câmera ou a galeria.'
+          'Não foi possível abrir a câmara ou a galeria.'
       );
     }
   };
-
-  // ==========================================
-  // ENVIO DA IMAGEM PARA O SUPABASE
-  // ==========================================
 
   const prepararUrlImagemParaBanco = async (
     uri: string,
@@ -564,7 +344,7 @@ export default function Anunciar({
 
       if (!urlData?.publicUrl) {
         throw new Error(
-          'Não foi possível obter a URL da imagem.'
+          'Não foi possível obter o URL da imagem.'
         );
       }
 
@@ -578,10 +358,6 @@ export default function Anunciar({
       );
     }
   };
-
-  // ==========================================
-  // PUBLICAÇÃO DO PRODUTO
-  // ==========================================
 
   const publicarProdutoNoSupabase = async (
     dadosRevisados?: any
@@ -598,7 +374,7 @@ export default function Anunciar({
       return;
     }
 
-    if (publicando) return;
+    if (bloqueado) return;
 
     if (gravando) {
       await alternarGravacao();
@@ -614,51 +390,78 @@ export default function Anunciar({
 
       if (erroUsuario) throw erroUsuario;
 
+      if (!user?.id) {
+        exibirAlerta(
+          'Autenticação necessária',
+          'É necessário ter sessão iniciada para publicar um anúncio.'
+        );
+        return;
+      }
+
+      const nomeNormalizadoNovo = normalizarNomeProduto(tituloFinal);
+
+      const { data: produtosDoProdutor, error: erroDuplicado } =
+        await supabase
+          .from('produtos')
+          .select('id, titulo, nome')
+          .eq('produtor_id', user.id);
+
+      if (erroDuplicado) throw erroDuplicado;
+
+      const jaExisteDoMesmoProdutor = (produtosDoProdutor || []).some(
+        (prod) => {
+          const nomeExistente = normalizarNomeProduto(
+            prod.titulo || prod.nome || ''
+          );
+          return nomeExistente === nomeNormalizadoNovo;
+        }
+      );
+
+      if (jaExisteDoMesmoProdutor) {
+        exibirAlerta(
+          'Produto já registado',
+          `Já tens um anúncio de "${tituloFinal}". Edita o anúncio existente ou escolhe outro produto.`
+        );
+        return;
+      }
+
       let nomeProdutor = 'Produtor AGROEX';
       let municipioProdutor =
         localRetirada.trim() || 'Sertão Alagoano';
 
       let telefoneProdutor = '';
 
-      if (user) {
-        const { data: usuarioDb, error: erroPerfil } =
-          await supabase
-            .from('usuarios')
-            .select('nome_completo, municipio, telefone')
-            .eq('id', user.id)
-            .single();
+      const { data: usuarioDb, error: erroPerfil } =
+        await supabase
+          .from('usuarios')
+          .select('nome_completo, municipio, telefone')
+          .eq('id', user.id)
+          .single();
 
-        if (erroPerfil) {
-          console.warn(
-            'Não foi possível recuperar o perfil:',
-            erroPerfil.message
-          );
+      if (erroPerfil) {
+        console.warn(
+          'Não foi possível recuperar o perfil:',
+          erroPerfil.message
+        );
+      }
+
+      if (usuarioDb) {
+        nomeProdutor =
+          usuarioDb.nome_completo || nomeProdutor;
+
+        if (
+          !localRetirada.trim() &&
+          usuarioDb.municipio
+        ) {
+          municipioProdutor = usuarioDb.municipio;
         }
 
-        if (usuarioDb) {
-          nomeProdutor =
-            usuarioDb.nome_completo || nomeProdutor;
-
-          if (
-            !localRetirada.trim() &&
-            usuarioDb.municipio
-          ) {
-            municipioProdutor = usuarioDb.municipio;
-          }
-
-          telefoneProdutor = usuarioDb.telefone || '';
-        }
+        telefoneProdutor = usuarioDb.telefone || '';
       }
 
       let imagemFinalUrl: string | null = null;
 
       if (imagemUri) {
-        if (!user?.id) {
-          throw new Error(
-            'Você precisa estar autenticado para enviar a foto do produto.'
-          );
-        }
-
         setEnviandoFoto(true);
 
         try {
@@ -676,7 +479,6 @@ export default function Anunciar({
         dadosRevisados?.preco ?? preco
       );
 
-      // Converte a quantidade para número puro (compatível com NUMERIC no Supabase)
       const quantidadeNumerica = extrairNumeroQuantidade(
         dadosRevisados?.quantidade ?? quantidade
       );
@@ -684,6 +486,7 @@ export default function Anunciar({
       const novoProduto = {
         titulo: tituloFinal,
         nome: tituloFinal,
+        categoria: dadosRevisados?.categoria ?? categoria,
         preco:
           parseFloat(precoStr.replace(',', '.')) || 0,
         unidade:
@@ -697,7 +500,7 @@ export default function Anunciar({
           transcricao.trim() ||
           tituloFinal,
         imagem_url: imagemFinalUrl,
-        produtor_id: user?.id || null,
+        produtor_id: user.id,
         produtor_nome: nomeProdutor,
         produtor_telefone: telefoneProdutor,
       };
@@ -710,7 +513,6 @@ export default function Anunciar({
 
       if (error) throw error;
 
-      // Sincroniza o banco local WatermelonDB após publicar
       await sincronizarBancos().catch((e) =>
         console.warn('Aviso ao sincronizar após anúncio:', e)
       );
@@ -730,7 +532,7 @@ export default function Anunciar({
 
       exibirAlerta(
         'Erro ao publicar',
-        err?.message || 'Não foi possível salvar o anúncio.'
+        err?.message || 'Não foi possível guardar o anúncio.'
       );
     } finally {
       setEnviandoFoto(false);
@@ -738,32 +540,60 @@ export default function Anunciar({
     }
   };
 
-  // ==========================================
-  // TELA DE REVISÃO
-  // ==========================================
+  const renderSeletorCategoria = () => (
+    <View style={styles.inputGroup}>
+      <Text style={styles.label}>Categoria do Produto *</Text>
+      <View style={styles.catGrid}>
+        {CATEGORIAS_LISTA.map((cat) => {
+          const ativa = categoria === cat.nome;
+          return (
+            <TouchableOpacity
+              key={cat.nome}
+              style={[styles.catOption, ativa && styles.catOptionActive]}
+              onPress={() => selecionarCategoriaManual(cat.nome)}
+              disabled={bloqueado}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.catOptionIcon}>{cat.icone}</Text>
+              <Text
+                style={[styles.catOptionText, ativa && styles.catOptionTextActive]}
+                numberOfLines={2}
+              >
+                {cat.nome}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    </View>
+  );
 
   if (revisando) {
     return (
       <Editar
         tituloInicial={titulo || 'Produto Rural'}
+        categoriaInicial={categoria}
         precoInicial={preco || '0.00'}
         unidadeInicial={unidade || 'Por Kg'}
         quantidadeInicial={quantidade || '1'}
+        localizacaoInicial={localRetirada}
+        descricaoInicial={descricao}
         onVoltar={() => setRevisando(false)}
         onSalvar={(dadosEditados?: any) => {
           if (dadosEditados) {
             if (dadosEditados.titulo) {
               setTitulo(dadosEditados.titulo);
             }
-
+            if (dadosEditados.categoria) {
+              setCategoria(dadosEditados.categoria);
+              setCategoriaManual(true);
+            }
             if (dadosEditados.preco) {
               setPreco(dadosEditados.preco);
             }
-
             if (dadosEditados.unidade) {
               setUnidade(dadosEditados.unidade);
             }
-
             if (dadosEditados.quantidade) {
               setQuantidade(String(dadosEditados.quantidade));
             }
@@ -784,10 +614,6 @@ export default function Anunciar({
     );
   }
 
-  // ==========================================
-  // TELA PRINCIPAL
-  // ==========================================
-
   return (
     <SafeAreaView style={styles.container}>
       <StatusBar barStyle="dark-content" />
@@ -798,11 +624,11 @@ export default function Anunciar({
           Platform.OS === 'ios' ? 'padding' : undefined
         }
       >
-        {/* CABEÇALHO */}
         <View style={styles.header}>
           <TouchableOpacity
             style={styles.closeButton}
             onPress={onFechar}
+            disabled={bloqueado}
           >
             <Text style={styles.closeIcon}>✕</Text>
           </TouchableOpacity>
@@ -819,7 +645,6 @@ export default function Anunciar({
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          {/* ALTERNAR MODO */}
           <View style={styles.modeSwitchContainer}>
             <TouchableOpacity
               style={[
@@ -827,6 +652,7 @@ export default function Anunciar({
                 modo === 'voz' && styles.modeButtonActive,
               ]}
               onPress={() => setModo('voz')}
+              disabled={bloqueado}
             >
               <Text
                 style={[
@@ -849,6 +675,7 @@ export default function Anunciar({
                 if (gravando) alternarGravacao();
                 setModo('escrita');
               }}
+              disabled={bloqueado}
             >
               <Text
                 style={[
@@ -862,7 +689,6 @@ export default function Anunciar({
             </TouchableOpacity>
           </View>
 
-          {/* MODO VOZ */}
           {modo === 'voz' ? (
             <>
               <Text style={styles.title}>
@@ -882,7 +708,7 @@ export default function Anunciar({
                       styles.micOuterCirclePaused,
                   ]}
                   onPress={alternarGravacao}
-                  disabled={transcrevendo}
+                  disabled={bloqueado}
                 >
                   <View
                     style={[
@@ -912,9 +738,9 @@ export default function Anunciar({
                   ]}
                 >
                   {transcrevendo
-                    ? 'Transcrevendo áudio...'
+                    ? 'A transcrever áudio...'
                     : gravando
-                    ? 'Ouvindo... Toque para finalizar'
+                    ? 'A ouvir... Toque para finalizar'
                     : 'Toque no microfone para falar'}
                 </Text>
               </View>
@@ -930,10 +756,11 @@ export default function Anunciar({
                     : 'A sua fala aparecerá aqui automaticamente...'}
                 </Text>
               </View>
+
+              {renderSeletorCategoria()}
             </>
           ) : (
             <>
-              {/* MODO ESCRITA */}
               <Text style={styles.title}>
                 Detalhes do Produto
               </Text>
@@ -948,9 +775,12 @@ export default function Anunciar({
                   placeholder="Ex: Leite In Natura, Milho Verde"
                   placeholderTextColor="#9E9284"
                   value={titulo}
-                  onChangeText={setTitulo}
+                  onChangeText={aoMudarTitulo}
+                  editable={!bloqueado}
                 />
               </View>
+
+              {renderSeletorCategoria()}
 
               <View style={styles.rowInputs}>
                 <View
@@ -970,6 +800,7 @@ export default function Anunciar({
                     keyboardType="decimal-pad"
                     value={preco}
                     onChangeText={setPreco}
+                    editable={!bloqueado}
                   />
                 </View>
 
@@ -986,6 +817,7 @@ export default function Anunciar({
                     placeholderTextColor="#9E9284"
                     value={unidade}
                     onChangeText={setUnidade}
+                    editable={!bloqueado}
                   />
                 </View>
               </View>
@@ -1002,6 +834,7 @@ export default function Anunciar({
                   keyboardType="decimal-pad"
                   value={quantidade}
                   onChangeText={setQuantidade}
+                  editable={!bloqueado}
                 />
               </View>
 
@@ -1016,6 +849,7 @@ export default function Anunciar({
                   placeholderTextColor="#9E9284"
                   value={localRetirada}
                   onChangeText={setLocalRetirada}
+                  editable={!bloqueado}
                 />
               </View>
 
@@ -1035,12 +869,12 @@ export default function Anunciar({
                   numberOfLines={3}
                   value={descricao}
                   onChangeText={setDescricao}
+                  editable={!bloqueado}
                 />
               </View>
             </>
           )}
 
-          {/* FOTO DO PRODUTO */}
           <View style={styles.photoSection}>
             <Text style={styles.photoSectionTitle}>
               📸 Foto do Produto
@@ -1057,7 +891,7 @@ export default function Anunciar({
                 <TouchableOpacity
                   style={styles.removeImageButton}
                   onPress={() => setImagemUri(null)}
-                  disabled={publicando}
+                  disabled={bloqueado}
                 >
                   <Text style={styles.removeImageText}>
                     ✕ Remover Foto
@@ -1065,15 +899,15 @@ export default function Anunciar({
                 </TouchableOpacity>
 
                 <Text style={styles.photoHint}>
-                  Foto selecionada. Ela será enviada ao publicar
-                  o anúncio.
+                  Foto selecionada. Será enviada ao publicar o
+                  anúncio.
                 </Text>
 
                 <View style={styles.photoButtonsRow}>
                   <TouchableOpacity
                     style={styles.photoActionButton}
                     onPress={() => selecionarFoto('camera')}
-                    disabled={publicando}
+                    disabled={bloqueado}
                   >
                     <Text style={styles.photoActionIcon}>
                       📷
@@ -1087,7 +921,7 @@ export default function Anunciar({
                   <TouchableOpacity
                     style={styles.photoActionButton}
                     onPress={() => selecionarFoto('galeria')}
-                    disabled={publicando}
+                    disabled={bloqueado}
                   >
                     <Text style={styles.photoActionIcon}>
                       🖼️
@@ -1102,15 +936,15 @@ export default function Anunciar({
             ) : (
               <>
                 <Text style={styles.photoHint}>
-                  Adicione uma foto para mostrar seu produto
-                  aos compradores.
+                  Adicione uma foto para mostrar o produto aos
+                  compradores.
                 </Text>
 
                 <View style={styles.photoButtonsRow}>
                   <TouchableOpacity
                     style={styles.photoActionButton}
                     onPress={() => selecionarFoto('camera')}
-                    disabled={publicando}
+                    disabled={bloqueado}
                   >
                     <Text style={styles.photoActionIcon}>
                       📷
@@ -1124,7 +958,7 @@ export default function Anunciar({
                   <TouchableOpacity
                     style={styles.photoActionButton}
                     onPress={() => selecionarFoto('galeria')}
-                    disabled={publicando}
+                    disabled={bloqueado}
                   >
                     <Text style={styles.photoActionIcon}>
                       🖼️
@@ -1140,17 +974,16 @@ export default function Anunciar({
           </View>
         </ScrollView>
 
-        {/* RODAPÉ */}
         <View style={styles.footer}>
           <TouchableOpacity
             style={[
               styles.confirmButton,
-              (publicando || enviandoFoto) && {
+              bloqueado && {
                 opacity: 0.7,
               },
             ]}
             onPress={() => publicarProdutoNoSupabase()}
-            disabled={publicando || enviandoFoto}
+            disabled={bloqueado}
           >
             {publicando || enviandoFoto ? (
               <View style={styles.loadingRow}>
@@ -1158,8 +991,8 @@ export default function Anunciar({
 
                 <Text style={styles.confirmButtonText}>
                   {enviandoFoto
-                    ? 'Enviando foto...'
-                    : 'Publicando anúncio...'}
+                    ? 'A enviar foto...'
+                    : 'A publicar anúncio...'}
                 </Text>
               </View>
             ) : (
@@ -1174,9 +1007,10 @@ export default function Anunciar({
               <TouchableOpacity
                 style={styles.reviewButton}
                 onPress={() => setRevisando(true)}
+                disabled={bloqueado}
               >
                 <Text style={styles.reviewButtonText}>
-                  ✏️ Revisar Dados Antes de Publicar
+                  ✏️ Rever Dados Antes de Publicar
                 </Text>
               </TouchableOpacity>
             )}
@@ -1318,6 +1152,41 @@ const styles = StyleSheet.create({
   },
   inputGroup: {
     marginBottom: 16,
+  },
+  catGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  catOption: {
+    width: '48%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#DFD4C3',
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+  },
+  catOptionActive: {
+    borderColor: '#2E6F40',
+    backgroundColor: '#F0F7F2',
+  },
+  catOptionIcon: {
+    fontSize: 18,
+    marginRight: 8,
+  },
+  catOptionText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#4E3B2B',
+  },
+  catOptionTextActive: {
+    color: '#2E6F40',
+    fontWeight: '700',
   },
   rowInputs: {
     flexDirection: 'row',

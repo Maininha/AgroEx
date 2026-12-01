@@ -1,19 +1,27 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
+  Alert,
+  Image,
+  Platform,
+  RefreshControl,
+  SafeAreaView,
+  ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
-  View,
-  TouchableOpacity,
   TextInput,
-  SafeAreaView,
-  StatusBar,
-  ScrollView,
-  Image,
-  ActivityIndicator,
-  RefreshControl,
-  Alert,
-  Platform,
+  TouchableOpacity,
+  View,
 } from 'react-native';
+import {
+  CategoriaAgro,
+  ProdutoBanco,
+  classificarCategoriaProduto,
+  escolherIconeProduto,
+  formatarPrecoBRL,
+  obterIniciais,
+} from '../services/agroUtils';
 import { supabase } from '../services/supabase';
 import Detalhes, { ProdutoDetalhes } from './detalhes';
 import Editar from './editar';
@@ -25,29 +33,6 @@ interface BuscarProps {
   onAbrirAnunciar?: () => void;
   onAbrirCompras?: () => void;
   onAbrirPerfil?: () => void;
-}
-
-type CategoriaAgro =
-  | 'Frutas e Hortaliças'
-  | 'Derivados Vegetais'
-  | 'Animais Vivos'
-  | 'Derivados Animais';
-
-interface ProdutoBanco {
-  id: string;
-  titulo?: string;
-  nome?: string;
-  categoria?: string;
-  preco?: number;
-  unidade?: string;
-  quantidade?: string;
-  localizacao?: string;
-  municipio?: string;
-  descricao?: string;
-  imagem_url?: string | null;
-  produtor_id?: string | null;
-  produtor_nome?: string;
-  produtor_telefone?: string;
 }
 
 const CATEGORIAS_FILTRO: ('Todas' | CategoriaAgro)[] = [
@@ -64,87 +49,6 @@ function normalizarTexto(texto: string): string {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .trim();
-}
-
-function classificarCategoriaProduto(item: ProdutoBanco): CategoriaAgro {
-  const catSalva = normalizarTexto(item.categoria || '');
-  if (catSalva.includes('fruta') || catSalva.includes('hortali')) {
-    return 'Frutas e Hortaliças';
-  }
-  if (catSalva.includes('derivados vegetais') || catSalva.includes('vegetal')) {
-    return 'Derivados Vegetais';
-  }
-  if (catSalva.includes('animais vivos') || catSalva.includes('vivo')) {
-    return 'Animais Vivos';
-  }
-  if (catSalva.includes('derivados animais') || catSalva.includes('animal')) {
-    return 'Derivados Animais';
-  }
-
-  const texto = normalizarTexto(
-    `${item.titulo || ''} ${item.nome || ''} ${item.descricao || ''}`
-  );
-
-  if (
-    /(leite|queijo|nata|manteiga|requeijao|mel|ovo|ovos|carne|toucinho|linguica|banha|iogurte|coalhada)/.test(
-      texto
-    )
-  ) {
-    return 'Derivados Animais';
-  }
-
-  if (
-    /(gado|boi|vaca|bezerro|garrote|novilha|bode|cabra|caprino|ovelha|carneiro|ovino|porco|suino|leitao|galinha|frango|galo|pato|peru|cavalo|egua|jumento|mula|abelha|enxame)/.test(
-      texto
-    )
-  ) {
-    return 'Animais Vivos';
-  }
-
-  if (
-    /(caju|manga|banana|goiaba|acerola|mamao|melancia|melao|laranja|limao|maracuja|pinha|graviola|umbu|siriguela|uva|abacaxi|coco|alface|coentro|cebolinha|tomate|cebola|pimentao|cenoura|beterraba|repolho|couve|abobora|jerimum|macaxeira|mandioca|inhame|batata|quiabo|maxixe|pepino|verdura|hortalica|fruta)/.test(
-      texto
-    )
-  ) {
-    return 'Frutas e Hortaliças';
-  }
-
-  return 'Derivados Vegetais';
-}
-
-function formatarPrecoBRL(valor?: number): string {
-  const numero = Number(valor || 0);
-  return `R$ ${numero.toFixed(2).replace('.', ',')}`;
-}
-
-function obterIniciais(nome?: string): string {
-  if (!nome) return 'AG';
-  const partes = nome.trim().split(/\s+/);
-  if (partes.length === 1) return partes[0].slice(0, 2).toUpperCase();
-  return `${partes[0][0]}${partes[partes.length - 1][0]}`.toUpperCase();
-}
-
-function escolherIconeProduto(titulo?: string, categoria?: CategoriaAgro): string {
-  const t = normalizarTexto(titulo || '');
-  if (t.includes('leite')) return '🥛';
-  if (t.includes('queijo') || t.includes('manteiga') || t.includes('nata')) return '🧀';
-  if (t.includes('mel')) return '🍯';
-  if (t.includes('ovo')) return '🥚';
-  if (t.includes('milho') || t.includes('pamonha') || t.includes('fuba')) return '🌽';
-  if (t.includes('feijao') || t.includes('fava')) return '🫘';
-  if (t.includes('farinha') || t.includes('goma') || t.includes('tapioca')) return '🌾';
-  if (t.includes('caju') || t.includes('manga') || t.includes('fruta')) return '🥭';
-  if (t.includes('banana')) return '🍌';
-  if (t.includes('tomate') || t.includes('alface') || t.includes('coentro')) return '🥬';
-  if (t.includes('gado') || t.includes('boi') || t.includes('vaca')) return '🐂';
-  if (t.includes('bode') || t.includes('cabra') || t.includes('ovelha')) return '🐐';
-  if (t.includes('porco') || t.includes('suino')) return '🐖';
-  if (t.includes('galinha') || t.includes('frango')) return '🐓';
-
-  if (categoria === 'Frutas e Hortaliças') return '🥬';
-  if (categoria === 'Animais Vivos') return '🐂';
-  if (categoria === 'Derivados Animais') return '🧀';
-  return '🌽';
 }
 
 export default function Buscar({
@@ -222,10 +126,8 @@ export default function Buscar({
   const podeGerenciarProduto = (item: ProdutoBanco): boolean => {
     if (!isProdutor) return false;
     if (String(item.id).startsWith('exemplo-')) return false;
-    if (item.produtor_id && usuarioLogadoId) {
-      return item.produtor_id === usuarioLogadoId;
-    }
-    return true;
+    if (!usuarioLogadoId || !item.produtor_id) return false;
+    return item.produtor_id === usuarioLogadoId;
   };
 
   const excluirProdutoDireto = async (item: ProdutoBanco) => {
@@ -300,7 +202,7 @@ export default function Buscar({
     const buscaNorm = normalizarTexto(termoBusca);
 
     const filtrados = todosProdutos.filter((item) => {
-      const catItem = classificarCategoriaProduto(item);
+      const catItem = (item.categoria as CategoriaAgro) || classificarCategoriaProduto(item);
 
       if (categoriaFiltro !== 'Todas' && catItem !== categoriaFiltro) {
         return false;
@@ -338,7 +240,7 @@ export default function Buscar({
     const tituloItem = item.titulo || item.nome || 'Produto Rural';
     const localItem = item.localizacao || item.municipio || 'Alto Sertão Alagoano';
     const produtorNome = item.produtor_nome || 'Produtor AGROEX';
-    const catItem = classificarCategoriaProduto(item);
+    const catItem = (item.categoria as CategoriaAgro) || classificarCategoriaProduto(item);
     const unidadeFormatada = item.unidade
       ? item.unidade.startsWith('/')
         ? item.unidade
@@ -372,6 +274,7 @@ export default function Buscar({
       <Editar
         produtoId={produtoEditando.id}
         tituloInicial={produtoEditando.titulo || produtoEditando.nome || ''}
+        categoriaInicial={produtoEditando.categoria}
         precoInicial={String(produtoEditando.preco ?? '')}
         unidadeInicial={produtoEditando.unidade || 'Por Kg'}
         quantidadeInicial={produtoEditando.quantidade || ''}
@@ -403,7 +306,7 @@ export default function Buscar({
 
   return (
     <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="light-content" backgroundColor="#52331D" />
+      <StatusBar barStyle="light-content" />
 
       {/* Cabeçalho Marrom Escuro com Barra de Pesquisa e Filtros */}
       <View style={styles.topHeader}>
@@ -570,14 +473,19 @@ export default function Buscar({
             const tituloItem = item.titulo || item.nome || 'Produto Rural';
             const localItem =
               item.localizacao || item.municipio || 'Alto Sertão Alagoano';
-            const catItem = classificarCategoriaProduto(item);
+            const catItem = (item.categoria as CategoriaAgro) || classificarCategoriaProduto(item);
             const unidadeCurta = item.unidade
               ? ` / ${item.unidade.replace(/^Por\s+/i, '').toLowerCase()}`
               : '';
             const gerenciavel = podeGerenciarProduto(item);
 
             return (
-              <View key={item.id} style={styles.productCard}>
+              <TouchableOpacity
+                key={item.id}
+                style={styles.productCard}
+                activeOpacity={0.88}
+                onPress={() => abrirDetalhes(item)}
+              >
                 {item.imagem_url ? (
                   <Image
                     source={{ uri: item.imagem_url }}
@@ -641,7 +549,7 @@ export default function Buscar({
                     )}
                   </View>
                 </View>
-              </View>
+              </TouchableOpacity>
             );
           })
         )}
@@ -663,7 +571,7 @@ export default function Buscar({
           <Text style={[styles.tabLabel, styles.tabLabelActive]}>Buscar</Text>
         </TouchableOpacity>
 
-        {isProdutor ? (
+        {isProdutor && (
           <TouchableOpacity
             style={styles.tabItem}
             onPress={onAbrirAnunciar}
@@ -674,16 +582,16 @@ export default function Buscar({
             </View>
             <Text style={styles.tabLabel}>Anunciar</Text>
           </TouchableOpacity>
-        ) : (
-          <TouchableOpacity
-            style={styles.tabItem}
-            onPress={onAbrirCompras || onVoltarInicio}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.tabIcon}>🛍️</Text>
-            <Text style={styles.tabLabel}>Compras</Text>
-          </TouchableOpacity>
         )}
+
+        <TouchableOpacity
+          style={styles.tabItem}
+          onPress={onAbrirCompras || onVoltarInicio}
+          activeOpacity={0.8}
+        >
+          <Text style={styles.tabIcon}>🛍️</Text>
+          <Text style={styles.tabLabel}>Compras</Text>
+        </TouchableOpacity>
 
         <TouchableOpacity
           style={styles.tabItem}

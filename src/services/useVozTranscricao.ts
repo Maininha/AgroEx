@@ -1,73 +1,150 @@
-import { AudioModule, RecordingPresets, useAudioRecorder } from 'expo-audio';
-import { useRef, useState } from 'react';
-import { Platform } from 'react-native';
 import {
-  ExpoSpeechRecognitionModule,
-  useSpeechRecognitionEvent,
-} from './speechSafe';
+  AudioModule,
+  RecordingPresets,
+  setAudioModeAsync,
+  useAudioRecorder,
+  useAudioRecorderState,
+} from 'expo-audio';
+import * as FileSystem from 'expo-file-system/legacy';
+import { useEffect, useState } from 'react';
+import { Platform } from 'react-native';
 
-const API_KEY = process.env.EXPO_PUBLIC_GROQ_API_KEY || '';
-const ENDPOINT = 'https://api.groq.com/openai/v1/audio/transcriptions';
+const GROQ_API_KEY = process.env.EXPO_PUBLIC_GROQ_API_KEY;
+
+const ALUCINACOES_WHISPER = [
+  'opusdei.pt',
+  'acesse o nosso site',
+  'obrigado por assistir',
+  'legendas pela comunidade',
+  'amara.org',
+  'subtitles by',
+  'inscreva-se no canal',
+];
+
+function limparTranscricaoGroq(texto: string): string {
+  const limpo = texto.trim();
+  const lower = limpo.toLowerCase();
+
+  const ehAlucinacao = ALUCINACOES_WHISPER.some((frase) =>
+    lower.includes(frase)
+  );
+
+  if (ehAlucinacao || limpo.length < 2) {
+    return '';
+  }
+
+  return limpo;
+}
 
 export function useVozTranscricao(
-  onTexto: (texto: string) => void,
-  onErro: (titulo: string, msg: string) => void
+  onTranscricaoSucesso: (texto: string) => void,
+  onErro?: (titulo: string, mensagem: string) => void
 ) {
-  const [gravando, setGravando] = useState(false);
   const [transcrevendo, setTranscrevendo] = useState(false);
-  const recognitionWebRef = useRef<any>(null);
+
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recorderState = useAudioRecorderState(audioRecorder);
+  const gravando = recorderState.isRecording;
 
-  useSpeechRecognitionEvent('result', (event: any) => {
-    if (Platform.OS !== 'web' && event.results[0]?.transcript) {
-      onTexto(event.results[0].transcript);
-    }
-  });
-  useSpeechRecognitionEvent('end', () => {
-    if (Platform.OS !== 'web') setGravando(false);
-  });
-  useSpeechRecognitionEvent('error', () => {
-    if (Platform.OS !== 'web') setGravando(false);
-  });
+  useEffect(() => {
+    (async () => {
+      try {
+        const status = await AudioModule.requestRecordingPermissionsAsync();
+        if (status.granted) {
+          await setAudioModeAsync({
+            playsInSilentMode: true,
+            allowsRecording: true,
+          });
+        }
+      } catch (e) {
+        console.warn('Aviso ao iniciar áudio:', e);
+      }
+    })();
+  }, []);
 
-  const transcreverArquivo = async (uri: string) => {
-    if (!API_KEY) {
-      onErro('Chave necessária', 'Configure EXPO_PUBLIC_GROQ_API_KEY no .env.');
-      return;
-    }
-    setTranscrevendo(true);
+  const iniciarGravacao = async () => {
     try {
-      const formData = new FormData();
-      formData.append('file', {
-        uri: uri.startsWith('file://') ? uri : `file://${uri}`,
-        name: 'audio.m4a',
-        type: 'audio/m4a',
-      } as any);
-      formData.append('model', 'whisper-large-v3');
-      formData.append('language', 'pt');
+      if (!GROQ_API_KEY) {
+        onErro?.(
+          'Chave API ausente',
+          'Configure EXPO_PUBLIC_GROQ_API_KEY no seu arquivo .env.'
+        );
+        return;
+      }
 
-      const data: any = await new Promise((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        xhr.open('POST', ENDPOINT);
-        xhr.setRequestHeader('Authorization', `Bearer ${API_KEY}`);
-        xhr.onload = () => {
-          try {
-            const json = JSON.parse(xhr.responseText);
-            xhr.status >= 200 && xhr.status < 300
-              ? resolve(json)
-              : reject(new Error(json?.error?.message || 'Falha na transcrição.'));
-          } catch {
-            reject(new Error('Resposta inválida do servidor.'));
-          }
-        };
-        xhr.onerror = () => reject(new Error('Falha de rede ao enviar áudio.'));
-        xhr.send(formData);
+      const permissao = await AudioModule.requestRecordingPermissionsAsync();
+      if (!permissao.granted) {
+        onErro?.(
+          'Permissão negada',
+          'Autorize o uso do microfone nas configurações do dispositivo.'
+        );
+        return;
+      }
+
+      await setAudioModeAsync({
+        playsInSilentMode: true,
+        allowsRecording: true,
       });
 
-      if (data?.text) onTexto(data.text.trim());
-      else onErro('Áudio vazio', 'Fale mais perto do microfone.');
-    } catch (err: any) {
-      onErro('Erro na transcrição', err?.message || 'Tente novamente.');
+      await audioRecorder.prepareToRecordAsync();
+      audioRecorder.record();
+    } catch (erro: any) {
+      console.error('Erro ao iniciar gravação:', erro);
+      onErro?.(
+        'Erro no microfone',
+        erro?.message || 'Não foi possível iniciar a gravação.'
+      );
+    }
+  };
+
+  const pararETranscrever = async () => {
+    setTranscrevendo(true);
+
+    try {
+      const duracaoMs = recorderState.durationMillis;
+      await audioRecorder.stop();
+      const uri = audioRecorder.uri;
+
+      if (!uri || (duracaoMs && duracaoMs < 800)) {
+        onErro?.(
+          'Áudio muito curto',
+          'Fale por pelo menos 1 segundo antes de tocar para parar.'
+        );
+        return;
+      }
+
+      const textoTranscrito = await Promise.race([
+        enviarParaGroq(uri),
+        new Promise<string>((_, reject) =>
+          setTimeout(
+            () =>
+              reject(
+                new Error(
+                  'Tempo esgotado ao conectar ao servidor de voz. Verifique a internet.'
+                )
+              ),
+            15000
+          )
+        ),
+      ]);
+
+      const textoLimpo = limparTranscricaoGroq(textoTranscrito);
+
+      if (!textoLimpo) {
+        onErro?.(
+          'Não foi possível ouvir',
+          'Fale mais perto do microfone em um ambiente silencioso.'
+        );
+        return;
+      }
+
+      onTranscricaoSucesso(textoLimpo);
+    } catch (erro: any) {
+      console.error('Erro ao transcrever com Groq:', erro);
+      onErro?.(
+        'Falha na transcrição',
+        erro?.message || 'Erro ao processar o áudio.'
+      );
     } finally {
       setTranscrevendo(false);
     }
@@ -75,76 +152,91 @@ export function useVozTranscricao(
 
   const alternarGravacao = async () => {
     if (transcrevendo) return;
-
     if (gravando) {
-      if (Platform.OS === 'web') {
-        try { recognitionWebRef.current?.stop(); } catch {}
-        setGravando(false);
-      } else if (ExpoSpeechRecognitionModule.isUnavailable) {
-        setGravando(false);
-        try {
-          await audioRecorder.stop();
-          if (audioRecorder.uri) await transcreverArquivo(audioRecorder.uri);
-        } catch {
-          onErro('Erro', 'Não foi possível finalizar a gravação.');
-        }
-      } else {
-        try { ExpoSpeechRecognitionModule.stop(); } catch {}
-        setGravando(false);
-      }
-      return;
+      await pararETranscrever();
+    } else {
+      await iniciarGravacao();
     }
-
-    if (Platform.OS === 'web') {
-      const SR =
-        (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-      if (!SR) {
-        onErro('Navegador não suportado', 'Use Google Chrome ou Microsoft Edge.');
-        return;
-      }
-      const rec = new SR();
-      rec.lang = 'pt-BR';
-      rec.continuous = true;
-      rec.interimResults = true;
-      recognitionWebRef.current = rec;
-      rec.onresult = (e: any) => {
-        const frase = Array.from(e.results)
-          .map((r: any) => r[0].transcript)
-          .join(' ')
-          .trim();
-        if (frase) onTexto(frase);
-      };
-      rec.onerror = () => setGravando(false);
-      rec.onend = () => setGravando(false);
-      setGravando(true);
-      rec.start();
-      return;
-    }
-
-    if (ExpoSpeechRecognitionModule.isUnavailable) {
-      const perm = await AudioModule.requestRecordingPermissionsAsync();
-      if (!perm.granted) {
-        onErro('Permissão necessária', 'Libere o acesso ao microfone.');
-        return;
-      }
-      await audioRecorder.prepareToRecordAsync();
-      audioRecorder.record();
-      setGravando(true);
-      return;
-    }
-
-    const perm = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
-    if (!perm.granted) {
-      onErro('Permissão necessária', 'Libere o microfone.');
-      return;
-    }
-    setGravando(true);
-    ExpoSpeechRecognitionModule.start({
-      lang: 'pt-BR',
-      interimResults: true,
-      continuous: true,
-    });
   };
 
-  return { gravando, transcrevendo, alternarGravacao };
+  return {
+    gravando,
+    transcrevendo,
+    alternarGravacao,
+  };
+}
+
+async function enviarParaGroq(uri: string): Promise<string> {
+  if (Platform.OS === 'web') {
+    const formData = new FormData();
+    const respostaBlob = await fetch(uri);
+    const blob = await respostaBlob.blob();
+    formData.append('file', blob, 'audio.webm');
+    formData.append('model', 'whisper-large-v3-turbo');
+    formData.append('language', 'pt');
+    formData.append('response_format', 'json');
+    formData.append(
+      'prompt',
+      'Transcrição de áudio do aplicativo AGROEX Sertão. Números de telefone WhatsApp com DDD (82), milho, feijão, leite, queijo, frutas, sacas, quilos, litros, reais.'
+    );
+
+    const response = await fetch(
+      'https://api.groq.com/openai/v1/audio/transcriptions',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${GROQ_API_KEY}`,
+        },
+        body: formData,
+      }
+    );
+
+    const dados = await response.json();
+
+    if (!response.ok) {
+      throw new Error(
+        `[HTTP ${response.status}] ${dados?.error?.message || 'Erro na API Groq'}`
+      );
+    }
+
+    return dados.text || '';
+  }
+
+  const fileUri = uri.startsWith('file://') ? uri : `file://${uri}`;
+
+  const uploadResult = await FileSystem.uploadAsync(
+    'https://api.groq.com/openai/v1/audio/transcriptions',
+    fileUri,
+    {
+      httpMethod: 'POST',
+      uploadType: FileSystem.FileSystemUploadType.MULTIPART,
+      fieldName: 'file',
+      mimeType: 'audio/mp4',
+      headers: {
+        Authorization: `Bearer ${GROQ_API_KEY}`,
+      },
+      parameters: {
+        model: 'whisper-large-v3-turbo',
+        language: 'pt',
+        response_format: 'json',
+        prompt:
+          'Transcrição de áudio do aplicativo AGROEX Sertão. Números de telefone WhatsApp com DDD (82), milho, feijão, leite, queijo, frutas, sacas, quilos, litros, reais.',
+      },
+    }
+  );
+
+  let dados: any = {};
+  try {
+    dados = JSON.parse(uploadResult.body || '{}');
+  } catch {
+    dados = { error: { message: uploadResult.body } };
+  }
+
+  if (uploadResult.status < 200 || uploadResult.status >= 300) {
+    throw new Error(
+      `[HTTP ${uploadResult.status}] ${dados?.error?.message || 'Erro desconhecido na Groq'}`
+    );
+  }
+
+  return dados.text || '';
 }

@@ -14,11 +14,17 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { sincronizarBancos } from '../database/sync';
+import {
+  CATEGORIAS_LISTA,
+  CategoriaAgro,
+  classificarCategoriaProduto,
+} from '../services/agroUtils';
 import { supabase } from '../services/supabase';
 
 interface EditarProps {
   produtoId?: string;
   tituloInicial?: string;
+  categoriaInicial?: string;
   precoInicial?: number | string;
   unidadeInicial?: string;
   quantidadeInicial?: number | string;
@@ -29,7 +35,6 @@ interface EditarProps {
   onRemover?: () => void;
 }
 
-// Extrai apenas o número puro de valores como 30, "30" ou "30 kg disponíveis"
 function extrairNumeroQuantidade(valor: unknown): number {
   if (typeof valor === 'number') return isNaN(valor) ? 0 : valor;
   const limpo = String(valor ?? '')
@@ -42,6 +47,7 @@ function extrairNumeroQuantidade(valor: unknown): number {
 export default function Editar({
   produtoId,
   tituloInicial = '',
+  categoriaInicial,
   precoInicial = '',
   unidadeInicial = 'Por Kg',
   quantidadeInicial = '',
@@ -52,6 +58,14 @@ export default function Editar({
   onRemover,
 }: EditarProps) {
   const [titulo, setTitulo] = useState(tituloInicial);
+  const [categoria, setCategoria] = useState<CategoriaAgro>(() =>
+    classificarCategoriaProduto({
+      id: produtoId || '',
+      titulo: tituloInicial,
+      categoria: categoriaInicial,
+      descricao: descricaoInicial,
+    })
+  );
   const [preco, setPreco] = useState(
     precoInicial !== undefined && precoInicial !== null
       ? String(precoInicial)
@@ -90,6 +104,7 @@ export default function Editar({
       if (onSalvar) {
         onSalvar({
           titulo: titulo.trim(),
+          categoria,
           preco: precoNumerico,
           unidade: unidade.trim() || 'Unidade',
           quantidade: quantidadeNumerica,
@@ -106,6 +121,7 @@ export default function Editar({
       const dadosAtualizados = {
         titulo: titulo.trim(),
         nome: titulo.trim(),
+        categoria,
         preco: precoNumerico,
         unidade: unidade.trim() || 'Unidade',
         quantidade: quantidadeNumerica,
@@ -215,7 +231,7 @@ export default function Editar({
         >
           <Text style={styles.title}>Atualizar Produto</Text>
           <Text style={styles.subtitle}>
-            Altere preço, quantidade ou informações do seu anúncio
+            Altere categoria, preço, quantidade ou informações do seu anúncio
           </Text>
 
           <View style={styles.inputGroup}>
@@ -227,6 +243,34 @@ export default function Editar({
               placeholder="Ex: Queijo Coalho Artesanal"
               placeholderTextColor="#9E9284"
             />
+          </View>
+
+          <View style={styles.inputGroup}>
+            <Text style={styles.label}>Categoria do Produto *</Text>
+            <View style={styles.catGrid}>
+              {CATEGORIAS_LISTA.map((cat) => {
+                const ativa = categoria === cat.nome;
+                return (
+                  <TouchableOpacity
+                    key={cat.nome}
+                    style={[styles.catOption, ativa && styles.catOptionActive]}
+                    onPress={() => setCategoria(cat.nome)}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.catOptionIcon}>{cat.icone}</Text>
+                    <Text
+                      style={[
+                        styles.catOptionText,
+                        ativa && styles.catOptionTextActive,
+                      ]}
+                      numberOfLines={2}
+                    >
+                      {cat.nome}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
           </View>
 
           <View style={styles.rowInputs}>
@@ -374,6 +418,41 @@ const styles = StyleSheet.create({
   },
   inputGroup: {
     marginBottom: 14,
+  },
+  catGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  catOption: {
+    width: '48%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#EFE8DC',
+    borderWidth: 1,
+    borderColor: '#E2D5C3',
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+  },
+  catOptionActive: {
+    borderColor: '#26673D',
+    backgroundColor: '#E6F2E8',
+  },
+  catOptionIcon: {
+    fontSize: 18,
+    marginRight: 8,
+  },
+  catOptionText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#5C3A21',
+  },
+  catOptionTextActive: {
+    color: '#26673D',
+    fontWeight: '700',
   },
   rowInputs: {
     flexDirection: 'row',

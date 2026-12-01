@@ -14,57 +14,10 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { supabase } from '../services/supabase';
-import { useVozTranscricao } from '../services/useVozTranscricao';
 
 interface CadastroProps {
   onVoltar?: () => void;
   onConcluirCadastro?: (perfil: 'produtor' | 'comprador') => void;
-}
-
-function interpretarCadastroFalado(frase: string) {
-  const texto = frase.trim();
-  const lower = texto.toLowerCase();
-
-  const perfilDetectado: 'produtor' | 'comprador' | null = /(comprador|comprar)/.test(lower)
-    ? 'comprador'
-    : /(produtor|vendedor|vender|agricultor)/.test(lower)
-    ? 'produtor'
-    : null;
-
-  let telefone = '';
-  const matchTel = texto.match(/(?:\(?0?\d{2}\)?[\s.-]?)?\d{4,5}[\s.-]?\d{4}/);
-  if (matchTel) {
-    const d = matchTel[0].replace(/\D/g, '');
-    if (d.length === 11) telefone = `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
-    else if (d.length === 10) telefone = `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
-  }
-
-  const nome =
-    texto
-      .match(
-        /(?:meu nome é|me chamo|sou o|sou a|nome)\s+([a-zA-ZÀ-ÿ\s]{3,45}?)(?:\s*(?:,|\.|telefone|whatsapp|número|numero|moro|cidade|município|municipio|endereço|endereco|sítio|sitio|em\s+[A-ZÀ-Ÿ])|$)/i
-      )?.[1]
-      ?.trim()
-      .replace(/\b\w/g, (l) => l.toUpperCase()) || '';
-
-  const cidade =
-    texto
-      .match(
-        /(?:moro em|cidade de|município de|municipio de|em)\s+([A-ZÀ-Ÿ][a-zA-ZÀ-ÿ\s-]{2,35}?)(?:\s*(?:,|\.|no\s+sítio|na\s+rua|no\s+povoado|endereço|endereco|telefone|$))/i
-      )?.[1]
-      ?.trim() || '';
-
-  const enderecoBruto =
-    texto
-      .match(
-        /((?:sítio|sitio|povoado|fazenda|rua|avenida|zona rural|assentamento|comunidade)\s+[a-zA-ZÀ-ÿ0-9\s,.-]{2,45}?)(?:\s*(?:\.|telefone|whatsapp|cidade|município|municipio|$))/i
-      )?.[1]
-      ?.trim() || '';
-  const endereco = enderecoBruto
-    ? enderecoBruto.charAt(0).toUpperCase() + enderecoBruto.slice(1)
-    : '';
-
-  return { perfilDetectado, nome, telefone, cidade, endereco };
 }
 
 function Campo({
@@ -91,7 +44,6 @@ export default function Cadastro({ onVoltar, onConcluirCadastro }: CadastroProps
   const [endereco, setEndereco] = useState('');
   const [senha, setSenha] = useState('');
   const [carregando, setCarregando] = useState(false);
-  const [transcricao, setTranscricao] = useState('');
 
   const exibirAlerta = (titulo: string, mensagem: string, onOk?: () => void) => {
     if (Platform.OS === 'web') {
@@ -101,19 +53,6 @@ export default function Cadastro({ onVoltar, onConcluirCadastro }: CadastroProps
       Alert.alert(titulo, mensagem, [{ text: 'OK', onPress: onOk }]);
     }
   };
-
-  const { gravando, transcrevendo, alternarGravacao } = useVozTranscricao(
-    (textoFalado) => {
-      setTranscricao(textoFalado);
-      const ext = interpretarCadastroFalado(textoFalado);
-      if (ext.perfilDetectado) setPerfil(ext.perfilDetectado);
-      if (ext.nome) setNome(ext.nome);
-      if (ext.telefone) setContato(ext.telefone);
-      if (ext.cidade) setCidade(ext.cidade);
-      if (ext.endereco) setEndereco(ext.endereco);
-    },
-    exibirAlerta
-  );
 
   const handleFinalizarCadastro = async () => {
     if (!nome.trim() || !contato.trim() || !cidade.trim() || !endereco.trim() || !senha.trim()) {
@@ -131,7 +70,6 @@ export default function Cadastro({ onVoltar, onConcluirCadastro }: CadastroProps
       return;
     }
 
-    if (gravando) await alternarGravacao();
     setCarregando(true);
 
     try {
@@ -209,41 +147,7 @@ export default function Cadastro({ onVoltar, onConcluirCadastro }: CadastroProps
           </View>
 
           <Text style={styles.pageTitle}>Criar Conta</Text>
-          <Text style={styles.pageSubtitle}>
-            Preencha seus dados ou toque no microfone para falar
-          </Text>
-
-          <View style={styles.voiceCard}>
-            <TouchableOpacity
-              style={[styles.voiceButton, gravando && styles.voiceButtonRecording]}
-              onPress={alternarGravacao}
-              disabled={transcrevendo}
-            >
-              {transcrevendo ? (
-                <ActivityIndicator color="#FFFFFF" size="small" />
-              ) : (
-                <Text style={styles.voiceButtonIcon}>{gravando ? '⏹️' : '🎙️'}</Text>
-              )}
-              <Text style={styles.voiceButtonText}>
-                {transcrevendo
-                  ? 'Preenchendo campos...'
-                  : gravando
-                  ? 'Ouvindo... Toque para parar'
-                  : 'Preencher Cadastro por Voz'}
-              </Text>
-            </TouchableOpacity>
-
-            <Text style={styles.voiceHint}>
-              Ex: "Sou produtor, meu nome é José Carlos, telefone 82 99999-9999, moro em Delmiro Gouveia no Sítio Boa Vista"
-            </Text>
-
-            {transcricao ? (
-              <View style={styles.transcriptionBox}>
-                <Text style={styles.transcriptionLabel}>Ouvido:</Text>
-                <Text style={styles.transcriptionText}>“{transcricao}”</Text>
-              </View>
-            ) : null}
-          </View>
+          <Text style={styles.pageSubtitle}>Preencha seus dados para começar</Text>
 
           <Text style={styles.label}>Você é Vendedor (Produtor) ou Comprador?</Text>
           <View style={styles.segmentContainer}>
@@ -334,16 +238,7 @@ const styles = StyleSheet.create({
   backArrow: { fontSize: 24, color: '#5C3A21', lineHeight: 26, fontWeight: '600' },
   headerTitle: { fontSize: 13, fontWeight: '600', color: '#8C735B' },
   pageTitle: { fontSize: 24, fontWeight: '800', color: '#4A2E1B', marginBottom: 4 },
-  pageSubtitle: { fontSize: 13, color: '#7A6F64', marginBottom: 14 },
-  voiceCard: { backgroundColor: '#FFFFFF', borderRadius: 16, padding: 14, borderWidth: 1, borderColor: '#E2D5C3', marginBottom: 18 },
-  voiceButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: '#26673D', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 16, gap: 8 },
-  voiceButtonRecording: { backgroundColor: '#C93B2B' },
-  voiceButtonIcon: { fontSize: 18 },
-  voiceButtonText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
-  voiceHint: { fontSize: 11, color: '#7A6F64', marginTop: 8, lineHeight: 16 },
-  transcriptionBox: { marginTop: 10, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#EFE8DC' },
-  transcriptionLabel: { fontSize: 10, fontWeight: '800', color: '#8C735B', textTransform: 'uppercase', marginBottom: 2 },
-  transcriptionText: { fontSize: 12, color: '#3D2B1F', fontStyle: 'italic' },
+  pageSubtitle: { fontSize: 13, color: '#7A6F64', marginBottom: 18 },
   label: { fontSize: 12, fontWeight: '700', color: '#5C3A21', marginBottom: 6 },
   segmentContainer: { flexDirection: 'row', backgroundColor: '#EFE8DC', borderRadius: 14, padding: 4, marginBottom: 18 },
   segmentButton: { flex: 1, height: 44, borderRadius: 11, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 4 },

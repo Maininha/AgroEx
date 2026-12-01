@@ -1,3 +1,4 @@
+
 import { AudioModule, RecordingPresets, useAudioRecorder } from 'expo-audio';
 import * as Speech from 'expo-speech';
 import React, { useEffect, useRef, useState } from 'react';
@@ -15,16 +16,15 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import {
-  ExpoSpeechRecognitionModule,
-  useSpeechRecognitionEvent,
-} from '../services/speechSafe';
 import { supabase } from '../services/supabase';
 
-// Lê a chave do arquivo .env (mesma chave usada no Anunciar e Cadastro)
-const TRANSCRIPTION_API_KEY = process.env.EXPO_PUBLIC_GROQ_API_KEY || '';
+// Chave da API Groq configurada no arquivo .env
+const TRANSCRIPTION_API_KEY =
+  process.env.EXPO_PUBLIC_GROQ_API_KEY || '';
+
 const TRANSCRIPTION_ENDPOINT =
   'https://api.groq.com/openai/v1/audio/transcriptions';
+
 const TRANSCRIPTION_MODEL = 'whisper-large-v3';
 
 interface LoginProps {
@@ -41,20 +41,24 @@ interface LoginProps {
   }) => void;
 }
 
-// Remove acentos e cedilha (ex: "feijão" -> "feijao")
+// Remove acentos
 function removerAcentos(texto: string): string {
   return texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 }
 
-// Converte números falados por extenso em dígitos
+// Converte números falados em números digitados
+
+  // Converte números falados em números digitados
 function extrairNumerosDaFala(texto: string): string {
+  const textoNormalizado = removerAcentos(texto.toLowerCase());
+
   const mapaNumeros: Record<string, string> = {
     zero: '0',
+    oh: '0',
     um: '1',
     uma: '1',
     dois: '2',
     duas: '2',
-    três: '3',
     tres: '3',
     quatro: '4',
     cinco: '5',
@@ -65,16 +69,27 @@ function extrairNumerosDaFala(texto: string): string {
     nove: '9',
   };
 
-  const palavras = texto
-    .toLowerCase()
-    .replace(/[.,!?-]/g, ' ')
-    .split(/\s+/);
+  const palavras = textoNormalizado
+    .replace(/[.,!?;:()-]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
 
-  const convertido = palavras
-    .map((p) => (mapaNumeros[p] !== undefined ? mapaNumeros[p] : p))
-    .join('');
+  let resultado = '';
 
-  return convertido.replace(/\D/g, '');
+  for (const palavra of palavras) {
+    // Se o Groq reconhecer o número em algarismos
+    if (/^\d+$/.test(palavra)) {
+      resultado += palavra;
+      continue;
+    }
+
+    // Se reconhecer o número por extenso
+    if (mapaNumeros[palavra] !== undefined) {
+      resultado += mapaNumeros[palavra];
+    }
+  }
+
+  return resultado;
 }
 
 export default function Login({
@@ -83,57 +98,107 @@ export default function Login({
   onEsqueciSenha,
   onEntrar,
 }: LoginProps) {
-  const [perfil, setPerfil] = useState<'produtor' | 'comprador'>(perfilInicial);
+  const [perfil, setPerfil] = useState<'produtor' | 'comprador'>(
+    perfilInicial
+  );
+
   const [telefone, setTelefone] = useState('');
   const [senha, setSenha] = useState('');
   const [mostrarSenha, setMostrarSenha] = useState(false);
   const [lembrarDados, setLembrarDados] = useState(true);
   const [carregando, setCarregando] = useState(false);
 
-  // Estados de voz
+  // Estados do comando de voz
   const [ouvindoVoz, setOuvindoVoz] = useState(false);
   const [transcrevendoVoz, setTranscrevendoVoz] = useState(false);
-  const [etapaVoz, setEtapaVoz] = useState<'telefone' | 'senha' | null>(null);
+  const [etapaVoz, setEtapaVoz] = useState<
+    'telefone' | 'senha' | null
+  >(null);
   const [statusVoz, setStatusVoz] = useState('');
 
-  // Refs para controle de tempo, pausa e buffer contínuo
+  // Referências para controlar a gravação
   const etapaRef = useRef<'telefone' | 'senha' | null>(null);
   const telefoneRef = useRef('');
   const recognitionWebRef = useRef<any>(null);
   const textoAcumuladoRef = useRef('');
-  const timerSilencioRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const timerSilencioRef =
+    useRef<ReturnType<typeof setTimeout> | null>(null);
+  const timerFalaRef =
+    useRef<ReturnType<typeof setTimeout> | null>(null);
   const encerrandoEtapaRef = useRef(false);
 
-  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const audioRecorder = useAudioRecorder(
+    RecordingPresets.HIGH_QUALITY
+  );
 
-  const falarInstrucao = (texto: string, aoTerminar?: () => void) => {
+  // Limpa os temporizadores
+  const limparTimerSilencio = () => {
+    if (timerSilencioRef.current) {
+      clearTimeout(timerSilencioRef.current);
+      timerSilencioRef.current = null;
+    }
+  };
+
+  const limparTimerFala = () => {
+    if (timerFalaRef.current) {
+      clearTimeout(timerFalaRef.current);
+      timerFalaRef.current = null;
+    }
+  };
+
+  // Fala instruções e garante que a próxima etapa seja iniciada
+  const falarInstrucao = (
+    texto: string,
+    aoTerminar?: () => void
+  ) => {
     let chamado = false;
+
     const concluir = () => {
       if (chamado) return;
+
       chamado = true;
+      limparTimerFala();
+
       if (aoTerminar) {
-        setTimeout(aoTerminar, 350);
+        setTimeout(() => {
+          aoTerminar();
+        }, 500);
       }
     };
 
     if (Platform.OS === 'web') {
-      if ('speechSynthesis' in window) {
+      if (
+        typeof window !== 'undefined' &&
+        'speechSynthesis' in window
+      ) {
         window.speechSynthesis.cancel();
+
         const fala = new SpeechSynthesisUtterance(texto);
         fala.lang = 'pt-BR';
         fala.rate = 0.95;
         fala.onend = concluir;
         fala.onerror = concluir;
-        setTimeout(concluir, Math.max(2500, texto.length * 85));
+
+        timerFalaRef.current = setTimeout(
+          concluir,
+          Math.max(4000, texto.length * 120)
+        );
+
         window.speechSynthesis.speak(fala);
       } else {
         concluir();
       }
+
       return;
     }
 
-    // No celular (Expo Go / Android / iOS) usa expo-speech nativo
     Speech.stop();
+
+    timerFalaRef.current = setTimeout(
+      concluir,
+      Math.max(4000, texto.length * 120)
+    );
+
     Speech.speak(texto, {
       language: 'pt-BR',
       rate: 0.95,
@@ -143,13 +208,24 @@ export default function Login({
     });
   };
 
+  // Instrução inicial
   useEffect(() => {
     falarInstrucao(
       'Tela de identificação. Digite seu telefone e senha, ou toque em entrar por voz.'
     );
+
     return () => {
+      limparTimerSilencio();
+      limparTimerFala();
+
       if (Platform.OS !== 'web') {
         Speech.stop();
+      }
+
+      if (recognitionWebRef.current) {
+        try {
+          recognitionWebRef.current.abort();
+        } catch {}
       }
     };
   }, []);
@@ -162,13 +238,7 @@ export default function Login({
     telefoneRef.current = telefone;
   }, [telefone]);
 
-  const limparTimerSilencio = () => {
-    if (timerSilencioRef.current) {
-      clearTimeout(timerSilencioRef.current);
-      timerSilencioRef.current = null;
-    }
-  };
-
+  // Exibe alertas conforme a plataforma
   const exibirAlerta = (titulo: string, mensagem: string) => {
     if (Platform.OS === 'web') {
       window.alert(`${titulo}\n\n${mensagem}`);
@@ -177,31 +247,40 @@ export default function Login({
     }
   };
 
-  // Processa o texto transcrito da etapa atual (Telefone ou Senha)
+  // Processa o resultado reconhecido
   const processarResultadoEtapa = (
     etapaAtual: 'telefone' | 'senha' | null,
     transcricaoCompleta: string
   ) => {
     if (etapaAtual === 'telefone') {
-      const apenasNumeros = extrairNumerosDaFala(transcricaoCompleta);
+      const apenasNumeros = extrairNumerosDaFala(
+        transcricaoCompleta
+      );
 
       if (!apenasNumeros || apenasNumeros.length < 8) {
         setEtapaVoz(null);
         etapaRef.current = null;
+
         setStatusVoz(
-          `Telefone incompleto ("${transcricaoCompleta || 'nada ouvido'}"). Toque para tentar de novo.`
+          `Telefone incompleto ("${transcricaoCompleta || 'nada ouvido'}"). Tente novamente.`
         );
+
         falarInstrucao(
           'Não consegui ouvir o número completo com DDD. Toque no botão e tente novamente.'
         );
+
         return;
       }
 
       setTelefone(apenasNumeros);
       telefoneRef.current = apenasNumeros;
+
       setEtapaVoz(null);
       etapaRef.current = null;
-      setStatusVoz('Telefone preenchido! Preparando para ouvir a senha...');
+
+      setStatusVoz(
+        'Telefone preenchido! Preparando para ouvir a senha...'
+      );
 
       falarInstrucao(
         'Telefone preenchido. Agora diga a sua senha com calma.',
@@ -211,8 +290,13 @@ export default function Login({
         }
       );
     } else if (etapaAtual === 'senha') {
-      const apenasDigitos = extrairNumerosDaFala(transcricaoCompleta);
-      const textoSemAcento = removerAcentos(transcricaoCompleta)
+      const apenasDigitos = extrairNumerosDaFala(
+        transcricaoCompleta
+      );
+
+      const textoSemAcento = removerAcentos(
+        transcricaoCompleta
+      )
         .replace(/[.,!?-]/g, '')
         .replace(/\s+/g, '')
         .toLowerCase();
@@ -227,20 +311,28 @@ export default function Login({
       etapaRef.current = null;
 
       if (!senhaFinal) {
-        setStatusVoz('Não ouvi a senha. Toque no botão para tentar novamente.');
-        falarInstrucao('Não consegui ouvir a sua senha. Tente novamente.');
+        setStatusVoz(
+          'Não ouvi a senha. Toque no botão para tentar novamente.'
+        );
+
+        falarInstrucao(
+          'Não consegui ouvir a sua senha. Tente novamente.'
+        );
+
         return;
       }
 
       setSenha(senhaFinal);
       setStatusVoz('Senha preenchida! Verificando acesso...');
-      falarInstrucao('Verificando seu cadastro.');
 
-      autenticarNoSupabase(telefoneRef.current, senhaFinal);
+      autenticarNoSupabase(
+        telefoneRef.current,
+        senhaFinal
+      );
     }
   };
 
-  // Envia o áudio gravado no Expo Go para a Groq Whisper
+  // Envia o áudio para o Groq Whisper
   const transcreverAudioExpoGo = async (
     uri: string,
     etapaAtual: 'telefone' | 'senha' | null
@@ -249,14 +341,17 @@ export default function Login({
       setEtapaVoz(null);
       etapaRef.current = null;
       setStatusVoz('');
+
       exibirAlerta(
         'Chave de API necessária',
-        'Configure EXPO_PUBLIC_GROQ_API_KEY no arquivo .env na raiz do projeto.'
+        'Não encontrei EXPO_PUBLIC_GROQ_API_KEY. Confira o arquivo .env e reinicie o Expo.'
       );
+
       return;
     }
 
     setTranscrevendoVoz(true);
+
     setStatusVoz(
       etapaAtual === 'telefone'
         ? 'Processando número falado...'
@@ -264,162 +359,231 @@ export default function Login({
     );
 
     try {
-      const fileUri = uri.startsWith('file://') ? uri : `file://${uri}`;
+      const fileUri = uri.startsWith('file://')
+        ? uri
+        : `file://${uri}`;
 
       const formData = new FormData();
-      formData.append('file', {
-        uri: fileUri,
-        name: 'login.m4a',
-        type: 'audio/m4a',
-      } as any);
+
+      formData.append(
+        'file',
+        {
+          uri: fileUri,
+          name: 'login.m4a',
+          type: 'audio/m4a',
+        } as any
+      );
+
       formData.append('model', TRANSCRIPTION_MODEL);
       formData.append('language', 'pt');
+      
+      formData.append(
+        'prompt',
+        'Este áudio contém um número de telefone brasileiro. Transcreva cuidadosamente cada algarismo falado, na ordem em que foi pronunciado. Não escreva expressões como "e aí". Quando ouvir números por extenso, identifique os algarismos correspondentes. Não invente números.'
+      );
 
       const data: any = await new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
+
         xhr.open('POST', TRANSCRIPTION_ENDPOINT);
-        xhr.setRequestHeader('Authorization', `Bearer ${TRANSCRIPTION_API_KEY}`);
+        xhr.timeout = 45000;
+
+        xhr.setRequestHeader(
+          'Authorization',
+          `Bearer ${TRANSCRIPTION_API_KEY}`
+        );
 
         xhr.onload = () => {
           try {
             const json = JSON.parse(xhr.responseText);
+
             if (xhr.status >= 200 && xhr.status < 300) {
               resolve(json);
             } else {
               reject(
-                new Error(json?.error?.message || 'Falha ao transcrever o áudio.')
+                new Error(
+                  json?.error?.message ||
+                    `Erro na API Groq (${xhr.status}).`
+                )
               );
             }
           } catch {
-            reject(new Error('Resposta inválida do servidor de transcrição.'));
+            reject(
+              new Error(
+                'Não foi possível interpretar a resposta do Groq.'
+              )
+            );
           }
         };
 
         xhr.onerror = () => {
-          reject(new Error('Falha de rede ao enviar o áudio.'));
+          reject(
+            new Error(
+              'Falha de rede ao enviar o áudio. Verifique a internet.'
+            )
+          );
+        };
+
+        xhr.ontimeout = () => {
+          reject(
+            new Error(
+              'A transcrição demorou demais. Tente novamente.'
+            )
+          );
         };
 
         xhr.send(formData);
       });
 
       const textoTranscrito = (data?.text || '').trim();
-      processarResultadoEtapa(etapaAtual, textoTranscrito);
+
+      if (!textoTranscrito) {
+        throw new Error(
+          'O Groq não conseguiu identificar nenhuma fala no áudio.'
+        );
+      }
+
+      processarResultadoEtapa(
+        etapaAtual,
+        textoTranscrito
+      );
     } catch (err: any) {
       setEtapaVoz(null);
       etapaRef.current = null;
-      setStatusVoz('');
+      setStatusVoz('Não foi possível transcrever o áudio.');
+
       exibirAlerta(
         'Erro na transcrição',
-        err?.message || 'Verifique sua conexão e tente novamente.'
+        err?.message ||
+          'Verifique sua conexão e tente novamente.'
       );
     } finally {
       setTranscrevendoVoz(false);
     }
   };
 
-  // Finaliza a gravação no Expo Go e envia para transcrição
+  // Finaliza a gravação no Android e iOS
   const finalizarGravacaoExpoGo = async () => {
     if (encerrandoEtapaRef.current) return;
+
     encerrandoEtapaRef.current = true;
     limparTimerSilencio();
 
     const etapaAtual = etapaRef.current;
+
     setOuvindoVoz(false);
 
     try {
       await audioRecorder.stop();
+
       const uri = audioRecorder.uri;
+
       if (uri) {
         await transcreverAudioExpoGo(uri, etapaAtual);
       } else {
         setEtapaVoz(null);
         etapaRef.current = null;
-        setStatusVoz('Não foi possível capturar o áudio. Tente novamente.');
+
+        setStatusVoz(
+          'Não foi possível capturar o áudio. Tente novamente.'
+        );
+
+        exibirAlerta(
+          'Áudio não encontrado',
+          'A gravação terminou, mas o arquivo de áudio não foi localizado.'
+        );
       }
-    } catch {
+    } catch (err: any) {
       setEtapaVoz(null);
       etapaRef.current = null;
+
       setStatusVoz('Erro ao finalizar gravação.');
+
+      exibirAlerta(
+        'Erro na gravação',
+        err?.message ||
+          'Não foi possível finalizar a gravação.'
+      );
     }
   };
 
+  // Finaliza o reconhecimento no navegador
   const finalizarEtapaAtual = () => {
     if (encerrandoEtapaRef.current) return;
+
     encerrandoEtapaRef.current = true;
     limparTimerSilencio();
 
     const etapaAtual = etapaRef.current;
-    const transcricaoCompleta = textoAcumuladoRef.current.trim();
+    const transcricaoCompleta =
+      textoAcumuladoRef.current.trim();
 
-    if (Platform.OS === 'web' && recognitionWebRef.current) {
+    if (
+      Platform.OS === 'web' &&
+      recognitionWebRef.current
+    ) {
       try {
         recognitionWebRef.current.onend = null;
         recognitionWebRef.current.stop();
       } catch {}
-    } else if (Platform.OS !== 'web') {
-      try {
-        ExpoSpeechRecognitionModule.stop();
-      } catch {}
     }
 
     setOuvindoVoz(false);
-    processarResultadoEtapa(etapaAtual, transcricaoCompleta);
+
+    processarResultadoEtapa(
+      etapaAtual,
+      transcricaoCompleta
+    );
   };
 
-  const registrarTrechoFalado = (textoParcialOuFinal: string) => {
+  // Registra o trecho reconhecido no navegador
+  const registrarTrechoFalado = (
+    textoParcialOuFinal: string
+  ) => {
     const etapaAtual = etapaRef.current;
+
     if (!etapaAtual || encerrandoEtapaRef.current) return;
 
     textoAcumuladoRef.current = textoParcialOuFinal;
 
     if (etapaAtual === 'telefone') {
-      const parcial = extrairNumerosDaFala(textoParcialOuFinal);
+      const parcial = extrairNumerosDaFala(
+        textoParcialOuFinal
+      );
+
       if (parcial) {
         setTelefone(parcial);
-        setStatusVoz(`Ouvindo telefone: ${parcial} (aguardando você terminar...)`);
+
+        setStatusVoz(
+          `Ouvindo telefone: ${parcial} (aguardando você terminar...)`
+        );
       }
-    } else if (etapaAtual === 'senha') {
-      setStatusVoz('Ouvindo senha... (fique em silêncio 2s ao terminar)');
+    } else {
+      setStatusVoz(
+        'Ouvindo senha... (fique em silêncio 2s ao terminar)'
+      );
     }
 
     limparTimerSilencio();
+
     timerSilencioRef.current = setTimeout(() => {
       finalizarEtapaAtual();
     }, 2500);
   };
 
-  useSpeechRecognitionEvent('result', (event: any) => {
-    if (Platform.OS === 'web') return;
-    const transcricao = event.results[0]?.transcript || '';
-    if (transcricao) {
-      registrarTrechoFalado(transcricao);
-    }
-  });
-
-  useSpeechRecognitionEvent('error', () => {
-    if (Platform.OS === 'web') return;
+  // Cancela a escuta manualmente no navegador
+  const pararEscutaManual = () => {
     limparTimerSilencio();
-    setOuvindoVoz(false);
-    setEtapaVoz(null);
-    etapaRef.current = null;
-  });
 
-  const pararEscutaManual = async () => {
-    limparTimerSilencio();
     encerrandoEtapaRef.current = true;
 
-    if (Platform.OS === 'web' && recognitionWebRef.current) {
+    if (
+      Platform.OS === 'web' &&
+      recognitionWebRef.current
+    ) {
       try {
         recognitionWebRef.current.onend = null;
         recognitionWebRef.current.abort();
-      } catch {}
-    } else if (ExpoSpeechRecognitionModule.isUnavailable && Platform.OS !== 'web') {
-      try {
-        await audioRecorder.stop();
-      } catch {}
-    } else if (Platform.OS !== 'web') {
-      try {
-        ExpoSpeechRecognitionModule.stop();
       } catch {}
     }
 
@@ -429,15 +593,21 @@ export default function Login({
     setStatusVoz('');
   };
 
-  const iniciarEscuta = async (etapa: 'telefone' | 'senha') => {
+  // Inicia a gravação ou reconhecimento
+  const iniciarEscuta = async (
+    etapa: 'telefone' | 'senha'
+  ) => {
     limparTimerSilencio();
+
     textoAcumuladoRef.current = '';
     encerrandoEtapaRef.current = false;
+
     etapaRef.current = etapa;
+
     setEtapaVoz(etapa);
     setOuvindoVoz(true);
 
-    // 1. NAVEGADOR WEB
+    // Reconhecimento de voz no navegador
     if (Platform.OS === 'web') {
       const SpeechRecognition =
         (window as any).SpeechRecognition ||
@@ -445,10 +615,14 @@ export default function Login({
 
       if (!SpeechRecognition) {
         setOuvindoVoz(false);
+        setEtapaVoz(null);
+        etapaRef.current = null;
+
         exibirAlerta(
           'Navegador não suportado',
           'Use Google Chrome ou Microsoft Edge para usar o microfone.'
         );
+
         return;
       }
 
@@ -460,33 +634,51 @@ export default function Login({
       } catch {}
 
       const recognition = new SpeechRecognition();
+
       recognition.lang = 'pt-BR';
       recognition.continuous = true;
       recognition.interimResults = true;
       recognition.maxAlternatives = 1;
+
       recognitionWebRef.current = recognition;
 
       recognition.onresult = (event: any) => {
         let fraseCompleta = '';
+
         for (let i = 0; i < event.results.length; i++) {
-          fraseCompleta += event.results[i][0].transcript + ' ';
+          fraseCompleta +=
+            event.results[i][0].transcript + ' ';
         }
+
         if (fraseCompleta.trim()) {
           registrarTrechoFalado(fraseCompleta.trim());
         }
       };
 
       recognition.onerror = (event: any) => {
-        if (event.error === 'aborted' || event.error === 'no-speech') return;
+        if (
+          event.error === 'aborted' ||
+          event.error === 'no-speech'
+        ) {
+          return;
+        }
+
         limparTimerSilencio();
+
         setOuvindoVoz(false);
         setEtapaVoz(null);
         etapaRef.current = null;
-        setStatusVoz('Erro no microfone. Verifique a permissão e tente novamente.');
+
+        setStatusVoz(
+          'Erro no microfone. Verifique a permissão e tente novamente.'
+        );
       };
 
       recognition.onend = () => {
-        if (!encerrandoEtapaRef.current && textoAcumuladoRef.current.trim()) {
+        if (
+          !encerrandoEtapaRef.current &&
+          textoAcumuladoRef.current.trim()
+        ) {
           finalizarEtapaAtual();
         } else if (!encerrandoEtapaRef.current) {
           setOuvindoVoz(false);
@@ -495,82 +687,78 @@ export default function Login({
         }
       };
 
-      recognition.start();
-      return;
-    }
-
-    // 2. EXPO GO (usa expo-audio + Groq Whisper)
-    if (ExpoSpeechRecognitionModule.isUnavailable) {
       try {
-        const perm = await AudioModule.requestRecordingPermissionsAsync();
-        if (!perm.granted) {
-          setOuvindoVoz(false);
-          setEtapaVoz(null);
-          etapaRef.current = null;
-          exibirAlerta('Permissão negada', 'Libere o acesso ao microfone.');
-          return;
-        }
-
-        await audioRecorder.prepareToRecordAsync();
-        audioRecorder.record();
-
-        setStatusVoz(
-          etapa === 'telefone'
-            ? 'Fale seu telefone com DDD (ou toque no botão ao terminar)...'
-            : 'Fale sua senha agora (ou toque no botão ao terminar)...'
-        );
-
-        // Encerra automaticamente após 6s caso o usuário não toque no botão
-        timerSilencioRef.current = setTimeout(() => {
-          finalizarGravacaoExpoGo();
-        }, 6000);
+        recognition.start();
       } catch (err: any) {
         setOuvindoVoz(false);
         setEtapaVoz(null);
         etapaRef.current = null;
+
         exibirAlerta(
-          'Erro ao gravar áudio',
-          err?.message || 'Falha ao iniciar o microfone.'
+          'Erro ao iniciar microfone',
+          err?.message || 'Não foi possível iniciar o reconhecimento.'
         );
       }
+
       return;
     }
 
-    // 3. APK / DEVELOPMENT BUILD
+    // Gravação no Android e iOS usando Expo Audio
     try {
-      const permissao =
-        await ExpoSpeechRecognitionModule.requestPermissionsAsync();
-      if (!permissao.granted) {
+      const perm =
+        await AudioModule.requestRecordingPermissionsAsync();
+
+      if (!perm.granted) {
         setOuvindoVoz(false);
-        exibirAlerta('Permissão negada', 'Libere o acesso ao microfone.');
+        setEtapaVoz(null);
+        etapaRef.current = null;
+
+        exibirAlerta(
+          'Permissão negada',
+          'Libere o acesso ao microfone nas configurações do aplicativo.'
+        );
+
         return;
       }
 
-      ExpoSpeechRecognitionModule.start({
-        lang: 'pt-BR',
-        interimResults: true,
-        continuous: true,
-        maxAlternatives: 1,
-      });
+      await audioRecorder.prepareToRecordAsync();
+
+      audioRecorder.record();
+
+      setStatusVoz(
+        etapa === 'telefone'
+          ? 'Fale seu telefone com DDD e toque no botão ao terminar...'
+          : 'Fale sua senha e toque no botão ao terminar...'
+      );
+
+      // Limite de segurança de 20 segundos
+      timerSilencioRef.current = setTimeout(() => {
+        finalizarGravacaoExpoGo();
+      }, 20000);
     } catch (err: any) {
       setOuvindoVoz(false);
-      exibirAlerta('Erro de voz', err?.message || 'Falha ao iniciar microfone.');
+      setEtapaVoz(null);
+      etapaRef.current = null;
+
+      exibirAlerta(
+        'Erro ao gravar áudio',
+        err?.message ||
+          'Falha ao iniciar o microfone.'
+      );
     }
   };
 
+  // Botão de acesso por voz
   const handleAcessoVoz = () => {
-    if (transcrevendoVoz) return;
+    if (transcrevendoVoz || carregando) return;
 
-    // Se estiver gravando no Expo Go, tocar no botão finaliza e envia imediatamente
-    if (
-      ouvindoVoz &&
-      ExpoSpeechRecognitionModule.isUnavailable &&
-      Platform.OS !== 'web'
-    ) {
+    // No Android/iOS, tocar novamente encerra a gravação
+    if (ouvindoVoz && Platform.OS !== 'web') {
       finalizarGravacaoExpoGo();
       return;
     }
 
+    // No navegador, tocar novamente cancela
     if (ouvindoVoz) {
       pararEscutaManual();
       return;
@@ -578,33 +766,58 @@ export default function Login({
 
     setTelefone('');
     setSenha('');
-    setStatusVoz('Aguarde a instrução para falar o telefone...');
+    telefoneRef.current = '';
 
-    falarInstrucao('Diga o número do seu telefone com DDD.', () => {
-      setStatusVoz('Fale agora o seu telefone com DDD...');
-      iniciarEscuta('telefone');
-    });
+    setStatusVoz(
+      'Aguarde a instrução para falar o telefone...'
+    );
+
+    falarInstrucao(
+      'Diga o número do seu telefone com DDD.',
+      () => {
+        setStatusVoz(
+          'Fale agora o seu telefone com DDD...'
+        );
+
+        iniciarEscuta('telefone');
+      }
+    );
   };
 
+  // Autenticação no Supabase
   const autenticarNoSupabase = async (
     telefoneInformado: string,
     senhaInformada: string
   ) => {
-    if (!telefoneInformado.trim() || !senhaInformada.trim()) {
-      falarInstrucao('Por favor, informe seu telefone e senha para entrar.');
+    if (
+      !telefoneInformado.trim() ||
+      !senhaInformada.trim()
+    ) {
+      falarInstrucao(
+        'Por favor, informe seu telefone e senha para entrar.'
+      );
+
       exibirAlerta(
         'Campos obrigatórios',
         'Informe seu telefone e senha cadastrados para entrar.'
       );
+
       return;
     }
 
     setCarregando(true);
 
     try {
-      const telefoneLimpo = telefoneInformado.replace(/\D/g, '');
+      const telefoneLimpo = telefoneInformado.replace(
+        /\D/g,
+        ''
+      );
+
       const emailVirtual = `${telefoneLimpo}@agroex.app`;
-      const senhaSemAcento = removerAcentos(senhaInformada.trim());
+
+      const senhaSemAcento = removerAcentos(
+        senhaInformada.trim()
+      );
 
       const { data: authData, error: authError } =
         await supabase.auth.signInWithPassword({
@@ -616,50 +829,73 @@ export default function Login({
         falarInstrucao(
           'Acesso negado. Telefone não cadastrado ou senha incorreta.'
         );
+
         exibirAlerta(
           'Acesso negado',
           'Telefone não cadastrado ou senha incorreta.'
         );
+
         return;
       }
 
-      const { data: usuarioDb, error: dbError } = await supabase
-        .from('usuarios')
-        .select('*')
-        .eq('id', authData.user.id)
-        .single();
+      const { data: usuarioDb, error: dbError } =
+        await supabase
+          .from('usuarios')
+          .select('*')
+          .eq('id', authData.user.id)
+          .single();
 
       if (dbError || !usuarioDb) {
         await supabase.auth.signOut();
-        falarInstrucao('Cadastro incompleto. Faça seu cadastro primeiro.');
+
+        falarInstrucao(
+          'Cadastro incompleto. Faça seu cadastro primeiro.'
+        );
+
         exibirAlerta(
           'Cadastro incompleto',
           'Usuário não encontrado na base de dados. Faça seu cadastro primeiro.'
         );
+
         return;
       }
 
       if (usuarioDb.perfil !== perfil) {
         await supabase.auth.signOut();
+
         const perfilCorreto =
-          usuarioDb.perfil === 'produtor' ? 'Produtor' : 'Comprador';
-        falarInstrucao(`Este telefone está cadastrado como ${perfilCorreto}.`);
+          usuarioDb.perfil === 'produtor'
+            ? 'Produtor'
+            : 'Comprador';
+
+        falarInstrucao(
+          `Este telefone está cadastrado como ${perfilCorreto}.`
+        );
+
         exibirAlerta(
           'Perfil incorreto',
           `Este telefone está cadastrado como ${perfilCorreto}. Selecione a aba "${perfilCorreto}" acima para entrar.`
         );
+
         return;
       }
 
-      falarInstrucao(`Bem-vindo, ${usuarioDb.nome_completo}.`);
+      falarInstrucao(
+        `Bem-vindo, ${usuarioDb.nome_completo}.`
+      );
+
       if (onEntrar) {
         onEntrar(usuarioDb);
       }
     } catch (err: any) {
-      falarInstrucao('Falha de conexão. Verifique sua internet.');
+      falarInstrucao(
+        'Falha de conexão. Verifique sua internet.'
+      );
+
       exibirAlerta(
         'Falha de conexão',
-        err?.message || 'Não foi possível conectar ao servidor.'
+        err?.message ||
+          'Não foi possível conectar ao servidor.'
       );
     } finally {
       setCarregando(false);
@@ -670,8 +906,7 @@ export default function Login({
     autenticarNoSupabase(telefone, senha);
   };
 
-  const usandoExpoGo =
-    ExpoSpeechRecognitionModule.isUnavailable && Platform.OS !== 'web';
+  const usandoGravacaoAudio = Platform.OS !== 'web';
 
   return (
     <SafeAreaView style={styles.container}>
@@ -679,7 +914,9 @@ export default function Login({
 
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={
+          Platform.OS === 'ios' ? 'padding' : undefined
+        }
       >
         <ScrollView
           contentContainerStyle={styles.scrollContent}
@@ -695,13 +932,20 @@ export default function Login({
             >
               <Text style={styles.backArrow}>‹</Text>
             </TouchableOpacity>
-            <Text style={styles.headerTitle}>Acesso Seguro</Text>
+
+            <Text style={styles.headerTitle}>
+              Acesso Seguro
+            </Text>
+
             <View style={{ width: 38 }} />
           </View>
 
           {/* Títulos */}
           <View style={styles.titleSection}>
-            <Text style={styles.loginTitle}>Identificação</Text>
+            <Text style={styles.loginTitle}>
+              Identificação
+            </Text>
+
             <Text style={styles.loginSubtitle}>
               Selecione o seu perfil para continuar
             </Text>
@@ -712,18 +956,22 @@ export default function Login({
             <TouchableOpacity
               style={[
                 styles.segmentButton,
-                perfil === 'produtor' && styles.segmentButtonActive,
+                perfil === 'produtor' &&
+                  styles.segmentButtonActive,
               ]}
               onPress={() => {
                 setPerfil('produtor');
-                falarInstrucao('Perfil Produtor selecionado.');
+                falarInstrucao(
+                  'Perfil Produtor selecionado.'
+                );
               }}
               activeOpacity={0.85}
             >
               <Text
                 style={[
                   styles.segmentText,
-                  perfil === 'produtor' && styles.segmentTextActive,
+                  perfil === 'produtor' &&
+                    styles.segmentTextActive,
                 ]}
               >
                 🚜 Produtor
@@ -733,18 +981,22 @@ export default function Login({
             <TouchableOpacity
               style={[
                 styles.segmentButton,
-                perfil === 'comprador' && styles.segmentButtonActive,
+                perfil === 'comprador' &&
+                  styles.segmentButtonActive,
               ]}
               onPress={() => {
                 setPerfil('comprador');
-                falarInstrucao('Perfil Comprador selecionado.');
+                falarInstrucao(
+                  'Perfil Comprador selecionado.'
+                );
               }}
               activeOpacity={0.85}
             >
               <Text
                 style={[
                   styles.segmentText,
-                  perfil === 'comprador' && styles.segmentTextActive,
+                  perfil === 'comprador' &&
+                    styles.segmentTextActive,
                 ]}
               >
                 🧺 Comprador
@@ -754,9 +1006,13 @@ export default function Login({
 
           {/* Telefone */}
           <View style={styles.inputGroup}>
-            <Text style={styles.label}>Telefone (WhatsApp)</Text>
+            <Text style={styles.label}>
+              Telefone (WhatsApp)
+            </Text>
+
             <View style={styles.inputWrapper}>
               <Text style={styles.inputIcon}>📞</Text>
+
               <TextInput
                 style={styles.input}
                 placeholder="(82) 99312-4588"
@@ -765,53 +1021,83 @@ export default function Login({
                 value={telefone}
                 onChangeText={setTelefone}
                 onFocus={() =>
-                  falarInstrucao('Digite o seu número de telefone com DDD.')
+                  falarInstrucao(
+                    'Digite o seu número de telefone com DDD.'
+                  )
                 }
               />
             </View>
           </View>
 
-          {/* Senha com botão de mostrar/ocultar e remoção de acentos */}
+          {/* Senha */}
           <View style={styles.inputGroup}>
-            <Text style={styles.label}>Senha de Acesso</Text>
+            <Text style={styles.label}>
+              Senha de Acesso
+            </Text>
+
             <View style={styles.inputWrapper}>
               <Text style={styles.inputIcon}>🔒</Text>
+
               <TextInput
                 style={styles.input}
                 placeholder="••••••••"
                 placeholderTextColor="#9E9284"
                 secureTextEntry={!mostrarSenha}
                 value={senha}
-                onChangeText={(texto) => setSenha(removerAcentos(texto))}
-                onFocus={() => falarInstrucao('Digite a sua senha de acesso.')}
+                onChangeText={(texto) =>
+                  setSenha(removerAcentos(texto))
+                }
+                onFocus={() =>
+                  falarInstrucao(
+                    'Digite a sua senha de acesso.'
+                  )
+                }
               />
+
               <TouchableOpacity
                 style={styles.eyeButton}
-                onPress={() => setMostrarSenha((prev) => !prev)}
+                onPress={() =>
+                  setMostrarSenha((prev) => !prev)
+                }
                 activeOpacity={0.7}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                hitSlop={{
+                  top: 8,
+                  bottom: 8,
+                  left: 8,
+                  right: 8,
+                }}
               >
-                <Text style={styles.eyeIcon}>{mostrarSenha ? '🙈' : '👁️'}</Text>
+                <Text style={styles.eyeIcon}>
+                  {mostrarSenha ? '🙈' : '👁️'}
+                </Text>
               </TouchableOpacity>
             </View>
           </View>
 
-          {/* Lembrar dados & Esqueceu? */}
+          {/* Lembrar dados e Esqueceu? */}
           <View style={styles.optionsRow}>
             <TouchableOpacity
               style={styles.checkboxRow}
-              onPress={() => setLembrarDados(!lembrarDados)}
+              onPress={() =>
+                setLembrarDados(!lembrarDados)
+              }
               activeOpacity={0.7}
             >
               <View
                 style={[
                   styles.checkbox,
-                  lembrarDados && styles.checkboxChecked,
+                  lembrarDados &&
+                    styles.checkboxChecked,
                 ]}
               >
-                {lembrarDados && <Text style={styles.checkmark}>✓</Text>}
+                {lembrarDados && (
+                  <Text style={styles.checkmark}>✓</Text>
+                )}
               </View>
-              <Text style={styles.rememberText}>Lembrar dados</Text>
+
+              <Text style={styles.rememberText}>
+                Lembrar dados
+              </Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -827,13 +1113,18 @@ export default function Login({
                 }
               }}
             >
-              <Text style={styles.forgotText}>Esqueceu?</Text>
+              <Text style={styles.forgotText}>
+                Esqueceu?
+              </Text>
             </TouchableOpacity>
           </View>
 
           {/* Botão Principal */}
           <TouchableOpacity
-            style={[styles.loginPrimaryButton, carregando && { opacity: 0.7 }]}
+            style={[
+              styles.loginPrimaryButton,
+              carregando && { opacity: 0.7 },
+            ]}
             activeOpacity={0.85}
             onPress={handleEntrar}
             disabled={carregando}
@@ -841,7 +1132,9 @@ export default function Login({
             {carregando ? (
               <ActivityIndicator color="#FFFFFF" />
             ) : (
-              <Text style={styles.primaryButtonText}>Entrar no Sistema</Text>
+              <Text style={styles.primaryButtonText}>
+                Entrar no Sistema
+              </Text>
             )}
           </TouchableOpacity>
 
@@ -850,41 +1143,51 @@ export default function Login({
           {/* Acesso por Voz */}
           <View style={styles.voiceSection}>
             <Text style={styles.voiceHelperText}>
-              {statusVoz || 'Tem dificuldade para digitar?'}
+              {statusVoz ||
+                'Tem dificuldade para digitar?'}
             </Text>
 
             <TouchableOpacity
               style={[
                 styles.voiceButton,
-                ouvindoVoz && styles.voiceButtonActive,
+                ouvindoVoz &&
+                  styles.voiceButtonActive,
               ]}
               activeOpacity={0.8}
               onPress={handleAcessoVoz}
-              disabled={carregando || transcrevendoVoz}
+              disabled={
+                carregando || transcrevendoVoz
+              }
             >
               {transcrevendoVoz ? (
-                <ActivityIndicator color="#5C3A21" size="small" />
+                <ActivityIndicator
+                  color="#5C3A21"
+                  size="small"
+                />
               ) : (
                 <Text
                   style={[
                     styles.voiceButtonText,
-                    ouvindoVoz && { color: '#FFFFFF' },
+                    ouvindoVoz && {
+                      color: '#FFFFFF',
+                    },
                   ]}
                 >
                   {ouvindoVoz
                     ? etapaVoz === 'telefone'
-                      ? usandoExpoGo
+                      ? usandoGravacaoAudio
                         ? '⏹️ Fale o Telefone (Toque ao terminar)'
                         : '🔴 Ouvindo Telefone... (Toque para cancelar)'
-                      : usandoExpoGo
-                      ? '⏹️ Fale a Senha (Toque ao terminar)'
-                      : '🔴 Ouvindo Senha... (Toque para cancelar)'
+                      : usandoGravacaoAudio
+                        ? '⏹️ Fale a Senha (Toque ao terminar)'
+                        : '🔴 Ouvindo Senha... (Toque para cancelar)'
                     : '🎙️ Entrar por Voz'}
                 </Text>
               )}
             </TouchableOpacity>
           </View>
 
+          {/* Rodapé */}
           <View style={styles.loginFooter}>
             <Text style={styles.versionText}>
               AGROEX Sertão • Acesso Simplificado
@@ -896,6 +1199,7 @@ export default function Login({
   );
 }
 
+// Estilos da tela
 const styles = StyleSheet.create({
   container: {
     flex: 1,

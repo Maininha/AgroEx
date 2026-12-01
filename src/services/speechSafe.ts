@@ -1,43 +1,55 @@
-import Constants, { ExecutionEnvironment } from 'expo-constants';
-import { useEffect } from 'react';
-import { Platform } from 'react-native';
 
-const isExpoGo =
-  Constants.executionEnvironment === ExecutionEnvironment.StoreClient ||
-  Constants.appOwnership === 'expo';
+/**
+ * Compatibilidade de reconhecimento de voz.
+ *
+ * O AGROEX utiliza expo-audio + Groq Whisper
+ * para gravar e transcrever a voz no Android e iOS.
+ *
+ * Este arquivo mantém compatibilidade com telas
+ * antigas que ainda importam o módulo.
+ */
 
-let nativeMod: any = null;
-
-if (!isExpoGo && Platform.OS !== 'web') {
-  try {
-    const pkg = require('expo-speech-recognition');
-    nativeMod = pkg?.ExpoSpeechRecognitionModule || null;
-  } catch {
-    nativeMod = null;
-  }
-}
-
-export const ExpoSpeechRecognitionModule = nativeMod || {
+export const ExpoSpeechRecognitionModule = {
+  // Reconhecimento nativo desativado.
+  // O aplicativo utilizará expo-audio + Groq.
   isUnavailable: true,
-  requestPermissionsAsync: async () => ({ granted: false }),
-  start: () => {},
-  stop: () => {},
-  abort: () => {},
-  addListener: () => ({ remove: () => {} }),
+
+  requestPermissionsAsync: async () => ({
+    granted: false,
+    canAskAgain: false,
+    expires: 'never' as const,
+  }),
+
+  start: (_options?: {
+    lang?: string;
+    interimResults?: boolean;
+    continuous?: boolean;
+    maxAlternatives?: number;
+  }) => {
+    // Não executa reconhecimento nativo.
+  },
+
+  stop: () => {
+    // Não há reconhecimento nativo para interromper.
+  },
+
+  abort: () => {
+    // Não há reconhecimento nativo para cancelar.
+  },
+
+  addListener: (
+    _eventName?: string,
+    _listener?: (event: any) => void
+  ) => ({
+    remove: () => {},
+  }),
 };
 
+// Mantém compatibilidade com componentes antigos.
 export function useSpeechRecognitionEvent(
-  eventName: string,
-  listener: (event: any) => void
+  _eventName: string,
+  _listener: (event: any) => void
 ) {
-  useEffect(() => {
-    if (!nativeMod || typeof nativeMod.addListener !== 'function') {
-      return;
-    }
-
-    const subscription = nativeMod.addListener(eventName, listener);
-    return () => {
-      subscription?.remove?.();
-    };
-  }, [eventName, listener]);
+  // Não registra eventos porque o reconhecimento
+  // nativo está desativado.
 }

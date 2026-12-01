@@ -13,6 +13,17 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import {
+  CATEGORIAS_LISTA,
+  CategoriaAgro,
+  OFERTAS_EXEMPLO,
+  ProdutoBanco,
+  classificarCategoriaProduto,
+  escolherIconeProduto,
+  formatarDataBR,
+  formatarPrecoBRL,
+  obterIniciais,
+} from '../services/agroUtils';
 import { supabase } from '../services/supabase';
 import Anunciar from './anunciar';
 import Buscar from './buscar';
@@ -23,29 +34,6 @@ import Perfil from './perfil';
 interface HomeProps {
   perfil?: 'produtor' | 'comprador';
   onSair?: () => void;
-}
-
-export type CategoriaAgro =
-  | 'Frutas e Hortaliças'
-  | 'Derivados Vegetais'
-  | 'Animais Vivos'
-  | 'Derivados Animais';
-
-interface ProdutoBanco {
-  id: string;
-  titulo?: string;
-  nome?: string;
-  categoria?: string;
-  preco?: number;
-  unidade?: string;
-  quantidade?: string;
-  localizacao?: string;
-  municipio?: string;
-  descricao?: string;
-  imagem_url?: string | null;
-  produtor_id?: string | null;
-  produtor_nome?: string;
-  produtor_telefone?: string;
 }
 
 interface PedidoBanco {
@@ -62,146 +50,6 @@ interface PedidoBanco {
   produtor_nome?: string;
   localizacao?: string;
   status?: string;
-}
-
-const CATEGORIAS_LISTA: {
-  nome: CategoriaAgro;
-  icone: string;
-  corFundo: string;
-}[] = [
-  { nome: 'Frutas e Hortaliças', icone: '🥬', corFundo: '#E6F2E8' },
-  { nome: 'Derivados Vegetais', icone: '🌽', corFundo: '#F5EBD6' },
-  { nome: 'Animais Vivos', icone: '🐂', corFundo: '#EFE3D6' },
-  { nome: 'Derivados Animais', icone: '🧀', corFundo: '#F7EFE2' },
-];
-
-const OFERTAS_EXEMPLO: ProdutoBanco[] = [
-  {
-    id: 'exemplo-1',
-    titulo: 'Queijo Coalho Artesanal',
-    categoria: 'Derivados Animais',
-    preco: 28.0,
-    unidade: 'Por Kg',
-    quantidade: '30 kg disponíveis',
-    localizacao: 'Sítio São José • Água Branca',
-    descricao:
-      'Queijo Coalho produzido artesanalmente sem conservantes. Excelente prensagem e teor de sal equilibrado.',
-    produtor_nome: 'Seu Zé do Leite',
-  },
-  {
-    id: 'exemplo-2',
-    titulo: 'Milho Verde em Sacas',
-    categoria: 'Derivados Vegetais',
-    preco: 65.0,
-    unidade: 'Por Saca',
-    quantidade: '50 sacas',
-    localizacao: "Assentamento • Olho d'Água",
-    descricao:
-      'Milho verde selecionado em sacas de 60kg, ideal para pamonha, canjica ou consumo direto.',
-    produtor_nome: 'Assentamento Boa Esperança',
-  },
-];
-
-function classificarCategoriaProduto(item: ProdutoBanco): CategoriaAgro {
-  const catSalva = (item.categoria || '').toLowerCase();
-  if (catSalva.includes('fruta') || catSalva.includes('hortali')) {
-    return 'Frutas e Hortaliças';
-  }
-  if (catSalva.includes('derivados vegetais') || catSalva.includes('vegetal')) {
-    return 'Derivados Vegetais';
-  }
-  if (catSalva.includes('animais vivos') || catSalva.includes('vivo')) {
-    return 'Animais Vivos';
-  }
-  if (catSalva.includes('derivados animais') || catSalva.includes('animal')) {
-    return 'Derivados Animais';
-  }
-
-  const texto = `${item.titulo || ''} ${item.nome || ''} ${item.descricao || ''}`
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
-
-  if (
-    /(leite|queijo|nata|manteiga|requeijao|mel|ovo|ovos|carne|toucinho|linguica|banha|iogurte|coalhada)/.test(
-      texto
-    )
-  ) {
-    return 'Derivados Animais';
-  }
-
-  if (
-    /(gado|boi|vaca|bezerro|garrote|novilha|bode|cabra|caprino|ovelha|carneiro|ovino|porco|suino|leitao|galinha|frango|galo|pato|peru|cavalo|egua|jumento|mula|abelha|enxame)/.test(
-      texto
-    )
-  ) {
-    return 'Animais Vivos';
-  }
-
-  if (
-    /(caju|manga|banana|goiaba|acerola|mamao|melancia|melao|laranja|limao|maracuja|pinha|graviola|umbu|siriguela|uva|abacaxi|coco|alface|coentro|cebolinha|tomate|cebola|pimentao|cenoura|beterraba|repolho|couve|abobora|jerimum|macaxeira|mandioca|inhame|batata|quiabo|maxixe|pepino|verdura|hortalica|fruta)/.test(
-      texto
-    )
-  ) {
-    return 'Frutas e Hortaliças';
-  }
-
-  return 'Derivados Vegetais';
-}
-
-function formatarPrecoBRL(valor?: number): string {
-  const numero = Number(valor || 0);
-  return `R$ ${numero.toFixed(2).replace('.', ',')}`;
-}
-
-function formatarDataBR(isoDate?: string): string {
-  if (!isoDate) return '';
-  try {
-    const d = new Date(isoDate);
-    return d.toLocaleDateString('pt-BR', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  } catch {
-    return '';
-  }
-}
-
-function obterIniciais(nome?: string): string {
-  if (!nome) return 'AG';
-  const partes = nome.trim().split(/\s+/);
-  if (partes.length === 1) return partes[0].slice(0, 2).toUpperCase();
-  return `${partes[0][0]}${partes[partes.length - 1][0]}`.toUpperCase();
-}
-
-function escolherIconeProduto(titulo?: string, categoria?: CategoriaAgro): string {
-  const t = (titulo || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
-
-  if (t.includes('leite')) return '🥛';
-  if (t.includes('queijo') || t.includes('manteiga') || t.includes('nata')) return '🧀';
-  if (t.includes('mel')) return '🍯';
-  if (t.includes('ovo')) return '🥚';
-  if (t.includes('milho') || t.includes('pamonha') || t.includes('fuba')) return '🌽';
-  if (t.includes('feijao') || t.includes('fava')) return '🫘';
-  if (t.includes('farinha') || t.includes('goma') || t.includes('tapioca')) return '🌾';
-  if (t.includes('caju') || t.includes('manga') || t.includes('fruta')) return '🥭';
-  if (t.includes('banana')) return '🍌';
-  if (t.includes('tomate') || t.includes('alface') || t.includes('coentro')) return '🥬';
-  if (t.includes('gado') || t.includes('boi') || t.includes('vaca')) return '🐂';
-  if (t.includes('bode') || t.includes('cabra') || t.includes('ovelha')) return '🐐';
-  if (t.includes('porco') || t.includes('suino')) return '🐖';
-  if (t.includes('galinha') || t.includes('frango')) return '🐓';
-
-  if (categoria === 'Frutas e Hortaliças') return '🥬';
-  if (categoria === 'Animais Vivos') return '🐂';
-  if (categoria === 'Derivados Animais') return '🧀';
-  return '🌽';
 }
 
 export default function Home({ perfil = 'produtor', onSair }: HomeProps) {
@@ -304,9 +152,19 @@ export default function Home({ perfil = 'produtor', onSair }: HomeProps) {
   const carregarPedidosRecebidos = useCallback(async () => {
     setCarregandoPedidosProdutor(true);
     try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (!user) {
+        setPedidosRecebidos([]);
+        return;
+      }
+
       const { data, error } = await supabase
         .from('pedidos')
         .select('*')
+        .eq('produtor_id', user.id)
         .order('created_at', { ascending: false });
 
       if (error) throw error;
@@ -385,6 +243,7 @@ export default function Home({ perfil = 'produtor', onSair }: HomeProps) {
   };
 
   const abrirPedidosProdutor = () => {
+    if (!isProdutor) return;
     setAbaAtiva('pedidos_produtor');
     carregarPedidosRecebidos();
   };
@@ -396,10 +255,11 @@ export default function Home({ perfil = 'produtor', onSair }: HomeProps) {
   const podeGerenciarProduto = (item: ProdutoBanco): boolean => {
     if (!isProdutor) return false;
     if (item.id.startsWith('exemplo-')) return false;
-    if (item.produtor_id && usuarioLogadoId) {
+    if (!usuarioLogadoId) return false;
+    if (item.produtor_id) {
       return item.produtor_id === usuarioLogadoId;
     }
-    return true;
+    return false;
   };
 
   const excluirProdutoDireto = async (item: ProdutoBanco) => {
@@ -434,7 +294,7 @@ export default function Home({ perfil = 'produtor', onSair }: HomeProps) {
     const tituloItem = item.titulo || item.nome || 'Produto Rural';
     const localItem = item.localizacao || item.municipio || 'Alto Sertão Alagoano';
     const produtorNome = item.produtor_nome || 'Produtor AGROEX';
-    const catItem = classificarCategoriaProduto(item);
+    const catItem = (item.categoria as CategoriaAgro) || classificarCategoriaProduto(item);
     const unidadeFormatada = item.unidade
       ? item.unidade.startsWith('/')
         ? item.unidade
@@ -528,7 +388,7 @@ export default function Home({ perfil = 'produtor', onSair }: HomeProps) {
         onIrAnunciar={abrirAnunciar}
         onIrCompras={abrirMinhasCompras}
         onIrPedidosProdutor={abrirPedidosProdutor}
-        onEditarProduto={(prod) => setProdutoEditando(prod)}
+        onEditarProduto={(prod: any) => setProdutoEditando(prod)}
         onSairApp={onSair}
       />
     );
@@ -550,37 +410,37 @@ export default function Home({ perfil = 'produtor', onSair }: HomeProps) {
         </Text>
       </TouchableOpacity>
 
-      {isProdutor ? (
-        <>
-          <TouchableOpacity style={styles.tabItem} onPress={abrirAnunciar} activeOpacity={0.8}>
-            <View style={styles.announceCircle}>
-              <Text style={styles.announcePlus}>+</Text>
-            </View>
-            <Text style={[styles.tabLabel, (abaAtiva as string) === 'anunciar' && styles.tabLabelActive]}>
-              Anunciar
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity style={styles.tabItem} onPress={abrirPedidosProdutor} activeOpacity={0.8}>
-            <Text style={styles.tabIcon}>📦</Text>
-            <Text
-              style={[
-                styles.tabLabel,
-                (abaAtiva as string) === 'pedidos_produtor' && styles.tabLabelActive,
-              ]}
-            >
-              Pedidos
-            </Text>
-          </TouchableOpacity>
-        </>
-      ) : (
-        <TouchableOpacity style={styles.tabItem} onPress={abrirMinhasCompras} activeOpacity={0.8}>
-          <Text style={styles.tabIcon}>🛍️</Text>
-          <Text style={[styles.tabLabel, (abaAtiva as string) === 'compras' && styles.tabLabelActive]}>
-            Compras
+      {isProdutor && (
+        <TouchableOpacity style={styles.tabItem} onPress={abrirAnunciar} activeOpacity={0.8}>
+          <View style={styles.announceCircle}>
+            <Text style={styles.announcePlus}>+</Text>
+          </View>
+          <Text style={[styles.tabLabel, (abaAtiva as string) === 'anunciar' && styles.tabLabelActive]}>
+            Anunciar
           </Text>
         </TouchableOpacity>
       )}
+
+      {isProdutor && (
+        <TouchableOpacity style={styles.tabItem} onPress={abrirPedidosProdutor} activeOpacity={0.8}>
+          <Text style={styles.tabIcon}>📦</Text>
+          <Text
+            style={[
+              styles.tabLabel,
+              (abaAtiva as string) === 'pedidos_produtor' && styles.tabLabelActive,
+            ]}
+          >
+            Vendas
+          </Text>
+        </TouchableOpacity>
+      )}
+
+      <TouchableOpacity style={styles.tabItem} onPress={abrirMinhasCompras} activeOpacity={0.8}>
+        <Text style={styles.tabIcon}>🛍️</Text>
+        <Text style={[styles.tabLabel, (abaAtiva as string) === 'compras' && styles.tabLabelActive]}>
+          Compras
+        </Text>
+      </TouchableOpacity>
 
       <TouchableOpacity style={styles.tabItem} onPress={abrirPerfil} activeOpacity={0.8}>
         <Text style={styles.tabIcon}>👤</Text>
@@ -591,7 +451,7 @@ export default function Home({ perfil = 'produtor', onSair }: HomeProps) {
     </View>
   );
 
-  // Tela de Pedidos Recebidos (Produtor confirmar/finalizar pedidos)
+  // Tela de Pedidos Recebidos (Produtor confirmar/finalizar vendas)
   if (abaAtiva === 'pedidos_produtor' && isProdutor) {
     return (
       <SafeAreaView style={styles.homeContainer}>
@@ -603,7 +463,7 @@ export default function Home({ perfil = 'produtor', onSair }: HomeProps) {
                 <Text style={{ fontSize: 18 }}>📦</Text>
               </View>
               <View>
-                <Text style={styles.homeBrandTitle}>Pedidos Recebidos</Text>
+                <Text style={styles.homeBrandTitle}>Minhas Vendas</Text>
                 <Text style={styles.homeBrandSubtitle}>Confirme ou finalize entregas</Text>
               </View>
             </View>
@@ -716,8 +576,8 @@ export default function Home({ perfil = 'produtor', onSair }: HomeProps) {
     );
   }
 
-  // Tela de Histórico de Compras (Comprador)
-  if (abaAtiva === 'compras' && !isProdutor) {
+  // Tela de Histórico de Compras (Comprador e Produtor)
+  if (abaAtiva === 'compras') {
     return (
       <SafeAreaView style={styles.homeContainer}>
         <StatusBar barStyle="light-content" />
@@ -788,19 +648,24 @@ export default function Home({ perfil = 'produtor', onSair }: HomeProps) {
   const ofertasFiltradas =
     categoriaSelecionada === 'Todas'
       ? ofertas
-      : ofertas.filter((item) => classificarCategoriaProduto(item) === categoriaSelecionada);
+      : ofertas.filter((item) => (item.categoria || classificarCategoriaProduto(item)) === categoriaSelecionada);
 
   const renderCardOferta = (item: ProdutoBanco) => {
     const tituloItem = item.titulo || item.nome || 'Produto Rural';
     const localItem = item.localizacao || item.municipio || 'Alto Sertão Alagoano';
-    const catItem = classificarCategoriaProduto(item);
+    const catItem = (item.categoria as CategoriaAgro) || classificarCategoriaProduto(item);
     const unidadeCurta = item.unidade
       ? `/${item.unidade.replace(/^Por\s+/i, '').toLowerCase()}`
       : '';
     const gerenciavel = podeGerenciarProduto(item);
 
     return (
-      <View key={item.id} style={styles.offerCard}>
+      <TouchableOpacity
+        key={item.id}
+        style={styles.offerCard}
+        activeOpacity={0.88}
+        onPress={() => abrirDetalhesOferta(item)}
+      >
         {item.imagem_url ? (
           <Image source={{ uri: item.imagem_url }} style={styles.offerThumbImage} resizeMode="cover" />
         ) : (
@@ -859,7 +724,7 @@ export default function Home({ perfil = 'produtor', onSair }: HomeProps) {
             )}
           </View>
         </View>
-      </View>
+      </TouchableOpacity>
     );
   };
 
@@ -904,7 +769,12 @@ export default function Home({ perfil = 'produtor', onSair }: HomeProps) {
           )}
         </View>
 
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.categoriesScroll}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.categoriesScroll}
+          contentContainerStyle={{ paddingRight: 18 }}
+        >
           {CATEGORIAS_LISTA.map((cat) => {
             const ativa = categoriaSelecionada === cat.nome;
             return (
@@ -1268,20 +1138,21 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: '#EADFD0',
     paddingVertical: 8,
-    paddingHorizontal: 12,
+    paddingHorizontal: 8,
     justifyContent: 'space-around',
     alignItems: 'center',
   },
   tabItem: {
     alignItems: 'center',
     justifyContent: 'center',
+    minWidth: 48,
   },
   tabIcon: {
     fontSize: 18,
     marginBottom: 2,
   },
   tabLabel: {
-    fontSize: 11,
+    fontSize: 10,
     color: '#8C7E6A',
     fontWeight: '600',
   },
