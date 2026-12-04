@@ -277,7 +277,7 @@ export default function Anunciar({
 
   const prepararUrlImagemParaBanco = async (
     uri: string,
-    usuarioId: string
+    _usuarioId: string
   ): Promise<string> => {
     if (!uri) {
       throw new Error('Nenhuma imagem foi selecionada.');
@@ -285,7 +285,8 @@ export default function Anunciar({
 
     if (
       uri.startsWith('http://') ||
-      uri.startsWith('https://')
+      uri.startsWith('https://') ||
+      uri.startsWith('data:image')
     ) {
       return uri;
     }
@@ -294,67 +295,27 @@ export default function Anunciar({
       const imagemProcessada =
         await ImageManipulator.manipulateAsync(
           uri,
-          [{ resize: { width: 1280 } }],
+          [{ resize: { width: 800 } }],
           {
-            compress: 0.8,
+            compress: 0.6,
             format: ImageManipulator.SaveFormat.JPEG,
+            base64: true,
           }
         );
 
-      const resposta = await fetch(imagemProcessada.uri);
-
-      if (!resposta.ok) {
+      if (!imagemProcessada.base64) {
         throw new Error(
           'Não foi possível ler a imagem selecionada.'
         );
       }
 
-      const arquivo = await resposta.arrayBuffer();
-
-      if (arquivo.byteLength === 0) {
-        throw new Error('A imagem está vazia.');
-      }
-
-      const nomeArquivo =
-        `${usuarioId}/${Date.now()}_${Math.random()
-          .toString(36)
-          .substring(2, 9)}.jpg`;
-
-      const { data, error } = await supabase.storage
-        .from('produtos')
-        .upload(nomeArquivo, arquivo, {
-          contentType: 'image/jpeg',
-          cacheControl: '3600',
-          upsert: false,
-        });
-
-      if (error) {
-        throw error;
-      }
-
-      if (!data?.path) {
-        throw new Error(
-          'O servidor não retornou o caminho da imagem.'
-        );
-      }
-
-      const { data: urlData } = supabase.storage
-        .from('produtos')
-        .getPublicUrl(data.path);
-
-      if (!urlData?.publicUrl) {
-        throw new Error(
-          'Não foi possível obter o URL da imagem.'
-        );
-      }
-
-      return urlData.publicUrl;
+      return `data:image/jpeg;base64,${imagemProcessada.base64}`;
     } catch (erro: any) {
-      console.error('Erro no upload da imagem:', erro);
+      console.error('Erro ao processar a imagem:', erro);
 
       throw new Error(
         erro?.message ||
-          'Não foi possível enviar a foto para o servidor.'
+          'Não foi possível preparar a foto do produto.'
       );
     }
   };
