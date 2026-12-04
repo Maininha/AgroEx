@@ -20,8 +20,10 @@ O **AgroEx** é um aplicativo móvel desenvolvido em React Native com Expo, volt
 - **Estilização:** React Native `StyleSheet` (interface acessível com alto contraste e botões amplos)
 - **Backend & Banco de Dados (BaaS):** Supabase (PostgreSQL e Supabase Auth)
 - **Banco de Dados Local & Sincronização:** WatermelonDB (`LokiJSAdapter`) com camada de sincronização offline/online (`src/database/sync.ts`)
-- **Inteligência Artificial & Transcrição de Voz:** Groq API (Whisper / processamento de linguagem para reconhecimento de fala)
+- **Inteligência Artificial & Transcrição de Voz:** Groq API utilizando o modelo **`whisper-large-v3-turbo`** com prompt contextualizado para produtos rurais, medidas e DDD regional (82) e filtro anti-alucinação
 - **Recursos Nativos & Mídia:**
+  - `expo-audio` (gravação de voz em alta qualidade e gerenciamento de permissões)
+  - `expo-file-system` (envio multipart de arquivos de áudio para a API)
   - `expo-image-picker` (captura pela câmera e seleção na galeria)
   - `expo-image-manipulator` (redimensionamento, compressão e codificação Base64 de imagens)
 
