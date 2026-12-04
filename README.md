@@ -10,7 +10,7 @@ O **AgroEx** é um aplicativo móvel desenvolvido em React Native com Expo, volt
 - **Cadastro Tradicional (Por Escrita):** Formulário completo com classificação automática de categoria, seleção de unidade de medida, preço, localização e upload de foto (câmera ou galeria).
 - **Vitrine Categorizada:** Navegação intuitiva por categorias regionais (*Frutas e Hortaliças*, *Derivados Vegetais*, *Animais Vivos*, *Derivados Animais*, entre outras).
 - **Negociação e Pedidos Diretos:** Registro de pedidos e contato imediato entre comprador e produtor rural sem taxas de intermediação.
-- **Persistência e Sincronização de Dados:** Armazenamento em nuvem (Supabase) com sincronização local para garantir a integridade dos anúncios e pedidos.
+- **Persistência e Sincronização de Dados:** Armazenamento em nuvem (Supabase) com banco de dados local offline-first (WatermelonDB) para garantir a integridade dos anúncios e pedidos.
 
 ---
 
@@ -19,11 +19,11 @@ O **AgroEx** é um aplicativo móvel desenvolvido em React Native com Expo, volt
 - **Front-end Mobile:** React Native com Expo (Expo Router, diretório raiz `src/app`, React Compiler habilitado) e TypeScript
 - **Estilização:** React Native `StyleSheet` (interface acessível com alto contraste e botões amplos)
 - **Backend & Banco de Dados (BaaS):** Supabase (PostgreSQL e Supabase Auth)
+- **Banco de Dados Local & Sincronização:** WatermelonDB (`LokiJSAdapter`) com camada de sincronização offline/online (`src/database/sync.ts`)
 - **Inteligência Artificial & Transcrição de Voz:** Groq API (Whisper / processamento de linguagem para reconhecimento de fala)
 - **Recursos Nativos & Mídia:**
   - `expo-image-picker` (captura pela câmera e seleção na galeria)
   - `expo-image-manipulator` (redimensionamento, compressão e codificação Base64 de imagens)
-- **Persistência / Sincronização Local:** Camada de sincronização offline/online (`src/database/sync.ts`)
 
 ---
 
@@ -100,8 +100,8 @@ produtos (1) ────────< (N) pedidos    [produtos.id -> pedidos.pr
 
 1. **Clone o repositório:**
    ```bash
-   git clone [https://github.com/SEU-USUARIO/SEU-REPOSITORIO.git](https://github.com/SEU-USUARIO/SEU-REPOSITORIO.git)
-   cd SEU-REPOSITORIO
+   git clone https://github.com/Maininha/AgroEx.git
+   cd AgroEx
    ```
 
 2. **Instale as dependências:**
